@@ -6,6 +6,9 @@ labels: [parser, grammar]
 depends: [17, 30]
 ---
 
+> Decided 2026-12-14: built only in the Pasthon version (#31), in #36. This
+> issue is kept as the design; it is not done in Nim.
+
 Support semantic predicates so a grammar can reject an alternative based on
 context that the ALL(*) lookahead alone cannot settle. Today target code in
 a grammar is rejected. ANTLR 4's `{ ... }?` is the reference for the use

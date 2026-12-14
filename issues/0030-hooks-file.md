@@ -6,6 +6,9 @@ labels: [grammar, parser, lexer]
 depends: [17]
 ---
 
+> Decided 2026-12-14: built only in the Pasthon version (#31), in #36. This
+> issue is kept as the design; it is not done in Nim.
+
 Grammars that need code (semantic predicates in #22, lexer decisions that
 modes in #21 cannot express, actions that build state) keep that code out of
 the `.ldb` file. The grammar refers to hooks by name; their bodies are Nim

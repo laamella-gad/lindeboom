@@ -6,6 +6,9 @@ labels: [lexer, grammar]
 depends: [2]
 ---
 
+> Decided 2026-12-14: built only in the Pasthon version (#31), in #36. This
+> issue is kept as the design; it is not done in Nim.
+
 Support lexer modes in the spirit of ANTLR 4. All lexer rules currently
 share one DFA, which cannot express context-dependent tokenization: string
 interpolation, embedded HTML/JavaScript, heredocs, and similar constructs
