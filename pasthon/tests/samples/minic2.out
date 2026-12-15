@@ -1,0 +1,65 @@
+pasthon/tests/samples/minic2.in:5:5: error: expected ';' but found ID 'u'
+1 error
+file
+├── item
+│   └── typedef
+│       ├── 'typedef'
+│       ├── type
+│       │   └── 'int'
+│       ├── declarator
+│       │   └── name: ID "T"
+│       └── ';'
+└── item
+    └── function
+        ├── type
+        │   └── 'int'
+        ├── name: ID "f"
+        ├── '('
+        ├── ')'
+        └── block
+            ├── '{'
+            ├── nested
+            │   └── block
+            │       ├── '{'
+            │       ├── local
+            │       │   └── typedef
+            │       │       ├── 'typedef'
+            │       │       ├── type
+            │       │       │   └── 'char'
+            │       │       ├── declarator
+            │       │       │   └── name: ID "U"
+            │       │       └── ';'
+            │       ├── local
+            │       │   └── variables
+            │       │       ├── type
+            │       │       │   └── ID "U"
+            │       │       ├── variable
+            │       │       │   └── declarator
+            │       │       │       └── name: ID "u"
+            │       │       └── ';'
+            │       └── '}'
+            ├── expression
+            │   ├── product
+            │   │   ├── name
+            │   │   │   └── ID "U"
+            │   │   ├── op: '*'
+            │   │   └── name
+            │   │       └── ID "u"
+            │   └── ';'
+            ├── expression
+            │   ├── name
+            │   │   └── ID "U"
+            │   └── error
+            ├── expression
+            │   ├── name
+            │   │   └── ID "u"
+            │   └── ';'
+            ├── local
+            │   └── variables
+            │       ├── type
+            │       │   └── ID "T"
+            │       ├── variable
+            │       │   └── declarator
+            │       │       └── name: ID "t"
+            │       └── ';'
+            └── '}'

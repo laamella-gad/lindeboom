@@ -1,0 +1,191 @@
+file
+├── item
+│   └── typedef
+│       ├── 'typedef'
+│       ├── type
+│       │   └── 'int'
+│       ├── declarator
+│       │   └── name: ID "T"
+│       └── ';'
+├── item
+│   └── variables
+│       ├── type
+│       │   └── 'int'
+│       ├── variable
+│       │   └── declarator
+│       │       └── name: ID "x"
+│       └── ';'
+├── item
+│   └── variables
+│       ├── type
+│       │   └── ID "T"
+│       ├── variable
+│       │   └── declarator
+│       │       ├── '*'
+│       │       └── name: ID "p"
+│       ├── ','
+│       ├── variable
+│       │   └── declarator
+│       │       ├── '*'
+│       │       ├── name: ID "q"
+│       │       ├── '['
+│       │       ├── INT "3"
+│       │       └── ']'
+│       └── ';'
+├── item
+│   └── function
+│       ├── type
+│       │   └── 'int'
+│       ├── name: ID "f"
+│       ├── '('
+│       ├── parameter
+│       │   ├── type
+│       │   │   └── ID "T"
+│       │   └── declarator
+│       │       └── name: ID "x"
+│       ├── ','
+│       ├── parameter
+│       │   ├── type
+│       │   │   └── 'int'
+│       │   └── declarator
+│       │       └── name: ID "T"
+│       ├── ')'
+│       └── block
+│           ├── '{'
+│           ├── expression
+│           │   ├── product
+│           │   │   ├── name
+│           │   │   │   └── ID "x"
+│           │   │   ├── op: '*'
+│           │   │   └── name
+│           │   │       └── ID "p"
+│           │   └── ';'
+│           ├── expression
+│           │   ├── product
+│           │   │   ├── name
+│           │   │   │   └── ID "T"
+│           │   │   ├── op: '*'
+│           │   │   └── name
+│           │   │       └── ID "x"
+│           │   └── ';'
+│           ├── return
+│           │   ├── 'return'
+│           │   ├── sum
+│           │   │   ├── group
+│           │   │   │   ├── '('
+│           │   │   │   ├── name
+│           │   │   │   │   └── ID "T"
+│           │   │   │   └── ')'
+│           │   │   ├── op: '-'
+│           │   │   └── name
+│           │   │       └── ID "x"
+│           │   └── ';'
+│           └── '}'
+└── item
+    └── function
+        ├── type
+        │   └── ID "T"
+        ├── name: ID "g"
+        ├── '('
+        ├── parameter
+        │   ├── type
+        │   │   └── 'int'
+        │   └── declarator
+        │       └── name: ID "a"
+        ├── ')'
+        └── block
+            ├── '{'
+            ├── local
+            │   └── variables
+            │       ├── type
+            │       │   └── ID "T"
+            │       ├── variable
+            │       │   └── declarator
+            │       │       ├── '*'
+            │       │       └── name: ID "b"
+            │       └── ';'
+            ├── if
+            │   ├── 'if'
+            │   ├── '('
+            │   ├── comparison
+            │   │   ├── name
+            │   │   │   └── ID "a"
+            │   │   ├── op: '<'
+            │   │   └── number
+            │   │       └── INT "1"
+            │   ├── ')'
+            │   ├── nested
+            │   │   └── block
+            │   │       ├── '{'
+            │   │       ├── local
+            │   │       │   └── variables
+            │   │       │       ├── type
+            │   │       │       │   └── 'int'
+            │   │       │       ├── variable
+            │   │       │       │   └── declarator
+            │   │       │       │       └── name: ID "T"
+            │   │       │       └── ';'
+            │   │       ├── expression
+            │   │       │   ├── assign
+            │   │       │   │   ├── name
+            │   │       │   │   │   └── ID "T"
+            │   │       │   │   ├── '='
+            │   │       │   │   └── group
+            │   │       │   │       ├── '('
+            │   │       │   │       ├── name
+            │   │       │   │       │   └── ID "a"
+            │   │       │   │       └── ')'
+            │   │       │   └── ';'
+            │   │       └── '}'
+            │   ├── 'else'
+            │   └── expression
+            │       ├── assign
+            │       │   ├── name
+            │       │   │   └── ID "b"
+            │       │   ├── '='
+            │       │   └── cast
+            │       │       ├── '('
+            │       │       ├── type
+            │       │       │   └── ID "T"
+            │       │       ├── ')'
+            │       │       └── unary
+            │       │           ├── op: '-'
+            │       │           └── name
+            │       │               └── ID "a"
+            │       └── ';'
+            ├── while
+            │   ├── 'while'
+            │   ├── '('
+            │   ├── unary
+            │   │   ├── op: '!'
+            │   │   └── name
+            │   │       └── ID "a"
+            │   ├── ')'
+            │   └── expression
+            │       ├── assign
+            │       │   ├── name
+            │       │   │   └── ID "a"
+            │       │   ├── '='
+            │       │   └── call
+            │       │       ├── name
+            │       │       │   └── ID "f"
+            │       │       ├── '('
+            │       │       ├── cast
+            │       │       │   ├── '('
+            │       │       │   ├── type
+            │       │       │   │   └── ID "T"
+            │       │       │   ├── '*'
+            │       │       │   ├── ')'
+            │       │       │   └── name
+            │       │       │       └── ID "b"
+            │       │       ├── ','
+            │       │       ├── index
+            │       │       │   ├── name
+            │       │       │   │   └── ID "q"
+            │       │       │   ├── '['
+            │       │       │   ├── number
+            │       │       │   │   └── INT "2"
+            │       │       │   └── ']'
+            │       │       └── ')'
+            │       └── ';'
+            └── '}'

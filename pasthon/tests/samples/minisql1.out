@@ -1,0 +1,18 @@
+script
+├── select
+│   ├── 'select'
+│   ├── column
+│   │   └── value: DOLLAR_STRING "$$a;b$$"
+│   ├── ','
+│   ├── column
+│   │   └── value: DOLLAR_STRING "$q$ it$$s $q$"
+│   ├── 'from'
+│   └── table: ID "t"
+├── ';'
+├── function
+│   ├── 'create'
+│   ├── 'function'
+│   ├── name: ID "f"
+│   ├── 'as'
+│   └── body: DOLLAR_STRING "$body$ x $q$ y $body$"
+└── ';'

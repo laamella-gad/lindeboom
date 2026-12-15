@@ -6,6 +6,8 @@ bin/
 *.so
 *.dylib
 *.out
+# except the expected outputs of the Pasthon version's tests
+!pasthon/tests/**/*.out
 
 # Compiled binaries next to their sources (nim c without -o)
 /lindeboom

@@ -1,0 +1,10 @@
+- : int = 7
+x : int = 14
+fact : int -> int = <fun>
+- : int = 120
+- : int = 15
+Error: line 1, column 5: this expression has type bool but is used as if it has type int
+Error: line 1, column 1: unknown variable 'unknown'
+stdin:1:5: error: expected '-', 'if', 'fun', '(', 'true', 'false', VAR or INT but found ';;'
+apply : (int -> int) -> int = <fun>
+- : int = 4

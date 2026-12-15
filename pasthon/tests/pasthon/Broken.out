@@ -1,0 +1,12 @@
+== pasthon/tests/pasthon/Broken.in
+5:14 E0009 unclosed '('
+8:10 E0009 unclosed '['
+10:6 E0201 'c' must be initialized: 'var c := value'
+11:8 E0009 unclosed '('
+11:19 E0004 unterminated string literal
+11:21 E0030 string placeholder '{' is not closed on this line; write '\{' for a literal brace
+12:10 E0043 comparisons can't be chained; write 'a < b and b < c'
+14:1 E0010 end marker '{ end while }' does not match the 'if' block it closes; expected '{ end if }'
+15:1 E0047 this expression is not a statement; only calls and assignments are; did you mean ':='?
+16:10 E0007 malformed number literal '12abc'
+17:1 E0011 unclosed comment '{'

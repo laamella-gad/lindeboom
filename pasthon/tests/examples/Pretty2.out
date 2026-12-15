@@ -1,0 +1,1 @@
+/dev/stdin:1:7: error: expected '{', '[', 'true', 'false', 'null', STRING or NUMBER but found ']'

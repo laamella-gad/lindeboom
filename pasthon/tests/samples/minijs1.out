@@ -1,0 +1,159 @@
+pasthon/tests/samples/minijs1.in:10:11: error: expected ';' but found 'let'
+1 error
+file
+├── declare
+│   ├── key: 'let'
+│   ├── name: ID "a"
+│   ├── '='
+│   ├── text
+│   │   └── template
+│   │       ├── '`'
+│   │       ├── TEMPLATE_TEXT "x "
+│   │       ├── '${'
+│   │       ├── object
+│   │       │   ├── '{'
+│   │       │   ├── property
+│   │       │   │   ├── name: ID "b"
+│   │       │   │   ├── ':'
+│   │       │   │   └── text
+│   │       │   │       └── template
+│   │       │   │           ├── '`'
+│   │       │   │           ├── TEMPLATE_TEXT "in "
+│   │       │   │           ├── '${'
+│   │       │   │           ├── name
+│   │       │   │           │   └── ID "c"
+│   │       │   │           ├── '}'
+│   │       │   │           └── '`'
+│   │       │   └── '}'
+│   │       ├── '}'
+│   │       ├── TEMPLATE_TEXT " y"
+│   │       ├── TEMPLATE_TEXT "$"
+│   │       └── '`'
+│   └── end
+├── declare
+│   ├── key: 'let'
+│   ├── name: ID "r"
+│   ├── '='
+│   ├── regex
+│   │   └── REGEX "/ab+c/g"
+│   └── end
+├── expression
+│   ├── assign
+│   │   ├── name
+│   │   │   └── ID "x"
+│   │   ├── '='
+│   │   └── product
+│   │       ├── product
+│   │       │   ├── name
+│   │       │   │   └── ID "a"
+│   │       │   ├── op: '/'
+│   │       │   └── name
+│   │       │       └── ID "b"
+│   │       ├── op: '/'
+│   │       └── name
+│   │           └── ID "c"
+│   └── end
+├── expression
+│   ├── name
+│   │   └── ID "a"
+│   └── end
+├── expression
+│   ├── prefix
+│   │   ├── op: '++'
+│   │   └── name
+│   │       └── ID "b"
+│   └── end
+├── return
+│   ├── 'return'
+│   └── end
+├── expression
+│   ├── number
+│   │   └── NUMBER "1"
+│   └── end
+├── if
+│   ├── 'if'
+│   ├── '('
+│   ├── comparison
+│   │   ├── product
+│   │   │   ├── name
+│   │   │   │   └── ID "a"
+│   │   │   ├── op: '/'
+│   │   │   └── number
+│   │   │       └── NUMBER "2"
+│   │   ├── op: '>'
+│   │   └── number
+│   │       └── NUMBER "1"
+│   ├── ')'
+│   ├── block
+│   │   ├── '{'
+│   │   ├── return
+│   │   │   ├── 'return'
+│   │   │   ├── text
+│   │   │   │   └── template
+│   │   │   │       ├── '`'
+│   │   │   │       ├── TEMPLATE_TEXT "cost: "
+│   │   │   │       ├── TEMPLATE_TEXT "$"
+│   │   │   │       ├── '${'
+│   │   │   │       ├── name
+│   │   │   │       │   └── ID "n"
+│   │   │   │       ├── '}'
+│   │   │   │       └── '`'
+│   │   │   └── end
+│   │   └── '}'
+│   ├── 'else'
+│   └── expression
+│       ├── postfix
+│       │   ├── name
+│       │   │   └── ID "b"
+│       │   └── op: '++'
+│       └── end
+├── expression
+│   ├── assign
+│   │   ├── member
+│   │   │   ├── call
+│   │   │   │   ├── name
+│   │   │   │   │   └── ID "f"
+│   │   │   │   ├── '('
+│   │   │   │   ├── regex
+│   │   │   │   │   └── REGEX "/x\\/y/"
+│   │   │   │   ├── ','
+│   │   │   │   ├── product
+│   │   │   │   │   ├── index
+│   │   │   │   │   │   ├── name
+│   │   │   │   │   │   │   └── ID "a"
+│   │   │   │   │   │   ├── '['
+│   │   │   │   │   │   ├── number
+│   │   │   │   │   │   │   └── NUMBER "0"
+│   │   │   │   │   │   └── ']'
+│   │   │   │   │   ├── op: '/'
+│   │   │   │   │   └── number
+│   │   │   │   │       └── NUMBER "2"
+│   │   │   │   └── ')'
+│   │   │   ├── '.'
+│   │   │   └── name: ID "g"
+│   │   ├── '='
+│   │   └── prefix
+│   │       ├── op: '-'
+│   │       └── number
+│   │           └── NUMBER "1"
+│   └── end
+│       └── ';'
+├── block
+│   ├── '{'
+│   ├── expression
+│   │   ├── name
+│   │   │   └── ID "a"
+│   │   └── end
+│   └── '}'
+├── declare
+│   ├── key: 'let'
+│   ├── name: ID "q"
+│   ├── '='
+│   ├── number
+│   │   └── NUMBER "1"
+│   └── end
+│       └── error
+└── declare
+    ├── key: 'let'
+    ├── name: ID "z"
+    └── end

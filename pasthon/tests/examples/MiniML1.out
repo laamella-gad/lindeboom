@@ -1,0 +1,4 @@
+- : int = 13
+x : int = 14
+fact : int -> int = <fun>
+- : int = 3628800

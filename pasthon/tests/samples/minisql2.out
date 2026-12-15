@@ -1,0 +1,16 @@
+pasthon/tests/samples/minisql2.in:1:8: error: unexpected character '$'
+pasthon/tests/samples/minisql2.in:1:10: error: unexpected character '$'
+pasthon/tests/samples/minisql2.in:1:12: error: expected ';', ',' or 'from' but found ID 'never'
+pasthon/tests/samples/minisql2.in:1:25: error: unexpected character '/'
+4 errors
+script
+├── select
+│   ├── 'select'
+│   ├── column
+│   │   └── value: ID "a"
+│   └── error
+│       ├── ID "never"
+│       ├── ID "closed"
+│       ├── '*'
+│       └── ID "nor"
+└── ';'
