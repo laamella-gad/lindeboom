@@ -1,0 +1,10 @@
+let a = `x ${ {b: `in ${c}`} } y$`
+let r = /ab+c/g
+x = a / b / c
+a /* a line
+break */ ++b
+return
+1
+if (a / 2 > 1) { return `cost: $${n}` } else b++
+f(/x\/y/, a[0] / 2).g = -1; { a }
+let q = 1 let z

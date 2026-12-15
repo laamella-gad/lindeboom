@@ -1,0 +1,30 @@
+program PasthonCheck
+
+{ Parses Pasthon files and prints what is wrong with them: those in the arguments, or with
+  `--list FILE`, those that a file lists. }
+
+uses (
+    Env, Files, IO, LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime",
+    LindeboomPrediction from "../../runtime", PasthonSyntax, Strings
+)
+
+function load(path: String): String
+    return readAll(open(path).get()).get()
+
+{ With `--comments`, it prints where the comments are instead. }
+let showComments := args()[0] = "--comments"
+let rest := if showComments then for i := 1 to length(args()) - 1 do args()[i] else args()
+let isList := rest[0] = "--list"
+let paths := if isList then split(load(rest[1]), separator: "\n") else rest
+let cache := predictionCache()  { shared by the files, which makes all but the first faster }
+for path in paths do
+    if path = "" then
+        continue
+    writeln("== {path}")
+    let r := parseSource(load(path), fileName: path, cache: cache)
+    if showComments then
+        for t in r.hidden do
+            writeln("{t.line}:{t.column} {t.stop - t.start}")
+        continue
+    for x in sorted(r.diagnostics) do
+        writeln("{x.pos.line}:{x.pos.column} {x.message}")

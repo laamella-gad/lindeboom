@@ -1,0 +1,12 @@
+1 + 2 * 3 ;;
+let x = 14 ;;
+let fact =
+  fun f (n : int) : int is
+    if n = 0 then 1 else n * f (n-1) ;;
+fact 5 ;;
+x + 1 ;;
+1 + true ;;
+unknown ;;
+1 + ;;
+let apply = fun apply (f : int -> int) : int is f 3 ;;
+apply (fun inc (n : int) : int is n + 1) ;;

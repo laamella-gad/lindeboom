@@ -1,0 +1,30 @@
+--- a/compiler/Parser.pst
++++ b/compiler/Parser.pst
+@@ -12,7 +12,7 @@
+   expression without `else`, a missing initializer that is still followed by a value...)
+   are reported without unwinding, and parsing continues normally. }
+ 
+-uses Source, Tokens, Diagnostics, Lexer, Ast, Strings
++uses Source, Tokens, Diagnostics, Lexer, Ast, GenParse, Strings
+ 
+ type
+     export ParseResult = record
+@@ -81,6 +81,18 @@
+ { Parses `text`, the contents of `file`. }
+ export function parse(text: String, file: String := "<input>"): ParseResult
+     let lexed := lex(text, file: file)
++    let generated := generatedParse(text, file: file)
++    return ParseResult(
++        file: generated.file,
++        tokens: lexed.tokens,
++        comments: lexed.comments,
++        diagnostics: sorted(generated.diagnostics),
++        src: lexed.src,
++    )
++
++{ What the hand-written parser makes of `text`. }
++export function handParse(text: String, file: String := "<input>"): ParseResult
++    let lexed := lex(text, file: file)
+     var lines: Set[Integer] := []
+     for d in lexed.diagnostics do
+         add(var lines, d.span.line)

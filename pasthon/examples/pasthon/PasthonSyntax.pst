@@ -1,0 +1,435 @@
+unit PasthonSyntax
+
+{ Parses Pasthon, with the rules of its syntax that aren't about the shape of the tree, and
+  the compiler's codes and words for the errors where they fit. }
+
+uses (
+    LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime",
+    LindeboomPrediction from "../../runtime", PasthonHooks, PasthonMessages, PasthonParser,
+    PasthonTree, Strings
+)
+
+const
+    IndentWidth = 4
+    StatementKinds = [
+        PasthonNodeKind.VarDecl, PasthonNodeKind.If, PasthonNodeKind.While, PasthonNodeKind.Repeat,
+        PasthonNodeKind.For, PasthonNodeKind.Case, PasthonNodeKind.Defer, PasthonNodeKind.Simple,
+        PasthonNodeKind.Return, PasthonNodeKind.Assert, PasthonNodeKind.Discard,
+        PasthonNodeKind.Expression,
+    ]
+
+type
+    { What an end marker after a line would close. }
+    Closable = record
+        keyword: String
+        name: String
+        hasMarker: Boolean
+
+{ ------------------------------------------------------------------------ helpers }
+
+function isKind(n: PasthonNode, kind: PasthonNodeKind): Boolean
+    return n.kind = kind
+
+function sonOf(n: PasthonNode, kind: PasthonNodeKind): Option[PasthonNode]
+    for x in n.sons do
+        if x.kind = kind then
+            return Some(x)
+    return None
+
+{ Whether the parser gave up in `n`. }
+function isBroken(n: PasthonNode): Boolean
+    return isSome(sonOf(n, PasthonNodeKind.Error))
+
+{ The operation that `n`, an expression, consists of. }
+function operationOf(n: PasthonNode): Option[PasthonNode]
+    if n.kind = PasthonNodeKind.OperationExpr and length(n.sons) > 0 then
+        return Some(n.sons[0])
+    return None
+
+{ ------------------------------------------------------------------------- checks }
+
+{ What an end marker after `n` would close, with `keyword` "" for nothing and `repeat` for
+  a block that takes none. }
+function closable(n: PasthonNode): Closable
+    var keyword := case n.kind of
+        If: "if"
+        While: "while"
+        For: "for"
+        Case: "case"
+        Repeat: "repeat"
+        TestBlock: "test"
+        ExternBlock: "external"
+        Defer: if isSome(sonOf(n, PasthonNodeKind.Block)) then "defer" else ""
+        else: ""
+    var owner := ""
+    if n.kind = PasthonNodeKind.Routine then
+        if sonOf(n, PasthonNodeKind.Signature) is Some(s) then
+            keyword := if has(s, PasthonTokenKind.Function) then "function" else "procedure"
+            if length(name(s)) > 0 then
+                owner := text(name(s)[0])
+    else if n.kind = PasthonNodeKind.TypeDecl then
+        if sonOf(n, PasthonNodeKind.TraitType) is Some(_) then
+            keyword := "trait"
+        if sonOf(n, PasthonNodeKind.RecordType) is Some(r) then
+            keyword := if key(r) is Some(k) then text(k) else ""
+        if length(name(n)) > 0 then
+            owner := text(name(n)[0])
+    return Closable(keyword: keyword, name: owner, hasMarker: false)
+
+{ An end marker has to name what the line before it starts. }
+procedure checkMarker(var d: Diagnostics, marker: PasthonNode, var before: Closable)
+    if isBroken(marker) then
+        return
+    let shown := trim(text(marker.sons[0]))
+    let words := split(trim(slice(shown, 1, byteLength(shown) - 1)), separator: " ")
+    let what := for w in words do if w = "" then continue else w
+    let at := pos(marker)
+    if before.keyword = "repeat" then
+        error(
+            var d,
+            at,
+            message: "E0010 a 'repeat' block is closed by 'until' and takes no end marker",
+        )
+    else if before.keyword = "" then
+        let problem := "does not directly follow a block it can close"
+        error(var d, at, message: "E0010 end marker '{shown}' {problem}")
+    else if what[1] <> before.keyword or (
+        length(what) > 2
+        and what[length(what) - 1] <> before.name
+    ) then
+        let hasName := before.name <> "" and length(what) > 2
+        let expected := if hasName then "{before.keyword} {before.name}" else before.keyword
+        let block := if before.name <> "" then "{before.keyword} '{before.name}'" else "'{before.keyword}' block"
+        let problem := "does not match the {block} it closes; expected '\{ end {expected} }'"
+        error(var d, at, message: "E0010 end marker '{shown}' {problem}")
+    else if before.hasMarker then
+        error(var d, at, message: "E0010 the block already has an end marker")
+    else
+        before.hasMarker := true
+
+{ The markers among the sons of `n`. }
+procedure checkMarkers(var d: Diagnostics, n: PasthonNode)
+    var before := Closable(keyword: "", name: "", hasMarker: false)
+    for x in n.sons do
+        if x.kind = PasthonNodeKind.Marker then
+            checkMarker(var d, x, var before)
+        else if x.kind = PasthonNodeKind.TopItem then
+            if length(x.sons) > 0 then
+                before := closable(x.sons[length(x.sons) - 1])
+        else if not isToken(x) then
+            before := closable(x)
+
+{ An indented line is one level further in than the block around it, at column `column`. }
+procedure checkIndent(var d: Diagnostics, indent: PasthonNode, width, column: Integer)
+    let at := SourcePos(line: pos(indent).line, column: 1)
+    if width mod IndentWidth <> 0 then
+        let problem := "indentation of {width} spaces is not a multiple of {IndentWidth}"
+        error(var d, at, message: "E0002 {problem}")
+    else if width - column > IndentWidth then
+        let problem := "indentation increases by {width - column} spaces; one level is {IndentWidth}"
+        error(var d, at, message: "E0003 {problem}")
+
+{ Whether `n` can be assigned to. }
+function isAssignable(n: PasthonNode): Boolean
+    if operationOf(n) is Some(x) then
+        if x.kind = PasthonNodeKind.Word then
+            return text(x.sons[0]) in ["this", "This"]
+        return x.kind in [
+            PasthonNodeKind.Name,
+            PasthonNodeKind.Member,
+            PasthonNodeKind.Index,
+            PasthonNodeKind.Deref,
+        ]
+    return false
+
+{ Whether `n` is a call, or `try` with a call. }
+function isCall(n: PasthonNode): Boolean
+    if operationOf(n) is Some(x) then
+        if x.kind = PasthonNodeKind.Prefix and length(x.sons) > 1 then
+            return isToken(x.sons[0], PasthonTokenKind.Try) and x.sons[1].kind = PasthonNodeKind.Call
+        return x.kind = PasthonNodeKind.Call
+    return false
+
+{ A line with an expression: an assignment or a call. }
+procedure checkExpression(var d: Diagnostics, n: PasthonNode)
+    if isBroken(n) or length(n.sons) < 2 then
+        return
+    let target := n.sons[0]
+    if isToken(n.sons[1], PasthonTokenKind.ColonEq) then
+        if not isAssignable(target) then
+            error(var d, pos(n), message: "E0046 can't assign to this expression")
+    else if not isCall(target) then
+        var message := "this expression is not a statement; only calls and assignments are"
+        if operationOf(target) is Some(x) then
+            if x.kind = PasthonNodeKind.Comparison and has(x, PasthonTokenKind.Eq) then
+                message := "{message}; did you mean ':='?"
+        error(var d, pos(n), message: "E0047 {message}")
+
+function isComparison(n: PasthonNode): Boolean
+    return n.kind = PasthonNodeKind.Comparison or n.kind = PasthonNodeKind.IsTest
+
+{ The operator of the comparison `n`. }
+function operatorOf(n: PasthonNode): PasthonNode
+    for x in n.sons do
+        if isToken(x) then
+            return x
+    return n
+
+{ Named arguments come last. }
+procedure checkArguments(var d: Diagnostics, n: PasthonNode)
+    var isNamed := false
+    for x in n.sons do
+        if x.kind = PasthonNodeKind.Argument then
+            if length(name(x)) > 0 then
+                isNamed := true
+            else if isNamed and pos(x).line > 0 then
+                let problem := "positional arguments must come before named arguments"
+                error(var d, pos(x), message: "E0040 {problem}")
+
+{ The entries of `[...]` are those of a map or not. }
+procedure checkList(var d: Diagnostics, n: PasthonNode)
+    var isMap := false
+    var isFirst := true
+    for x in n.sons do
+        if x.kind = PasthonNodeKind.Entry and not isBroken(x) then
+            let hasValue := has(x, PasthonTokenKind.Colon)
+            if isFirst then
+                isMap := hasValue
+            else if isMap <> hasValue then
+                let problem := if isMap then "expected ':' between key and value" else "expected ']' to close the list, found ':'"
+                error(var d, pos(x), message: "E0040 {problem}")
+            isFirst := false
+
+{ The order of a routine's contracts. }
+procedure checkContracts(var d: Diagnostics, n: PasthonNode)
+    var ensured := false
+    for x in n.sons do
+        if x.kind = PasthonNodeKind.Contract and length(x.sons) > 0 then
+            if isToken(x.sons[0], PasthonTokenKind.Ensures) then
+                ensured := true
+            else if ensured then
+                error(var d, pos(x), message: "E0040 'requires' must come before 'ensures'")
+
+{ A type in an external block is a C record. }
+procedure checkExternTypes(var d: Diagnostics, n: PasthonNode)
+    for x in n.sons do
+        if x.kind = PasthonNodeKind.TypeDecl and length(name(x)) > 0 then
+            if sonOf(x, PasthonNodeKind.TypeParameters) is Some(p) then
+                error(var d, pos(p), message: "E0903 a C record can't be generic")
+            if sonOf(x, PasthonNodeKind.RecordType) is Some(r) then
+                if has(r, PasthonTokenKind.Wrapper) then
+                    error(var d, pos(r), message: "E0903 a C record can't be a wrapper")
+                for f in r.sons do
+                    if f.kind = PasthonNodeKind.Field and has(f, PasthonTokenKind.ColonEq) then
+                        error(var d, pos(f), message: "E0903 a C record field can't have a default")
+            else if not isBroken(x) then
+                let problem := "only records can be declared in an external block"
+                error(var d, pos(name(x)[0]), message: "E0903 {problem}")
+
+{ A `for` expression leaves something to put in the list. }
+procedure checkForIf(var d: Diagnostics, n: PasthonNode)
+    for x in n.sons do
+        if x.kind = PasthonNodeKind.Error then
+            return
+        if x.kind = PasthonNodeKind.ForItem and length(x.sons) > 0 and not isToken(x.sons[0]) then
+            return
+    error(var d, pos(n), message: "E0805 a 'for' expression needs a value in some branch")
+
+{ A whole number fits in 64 bits. }
+procedure checkInt(var d: Diagnostics, n: PasthonNode)
+    let shown := text(n)
+    let limit: UInt64 := 18446744073709551615
+    let base: UInt64 := if startsWith(shown, prefix: "$") then 16 else if startsWith(shown, prefix: "%") then 2 else 10
+    var value: UInt64 := 0
+    for c in shown do
+        if isHexDigit(c) then
+            let digit := UInt64(if isDigit(c) then Integer(c) - 48 else (Integer(c) and 15) + 9)
+            if value > (limit - digit) div base then
+                let problem := "integer literal '{shown}' does not fit in 64 bits"
+                error(var d, pos(n), message: "E0007 {problem}")
+                return
+            value := value * base + digit
+
+{ `\u{...}` is a character. }
+procedure checkEscape(var d: Diagnostics, n: PasthonNode, escape: String)
+    if startsWith(escape, prefix: "\\u") then
+        let digits := slice(escape, 3, byteLength(escape) - 1)
+        if parseInteger(digits, base: 16) is Ok(code) then
+            if code > $10FFFF or (code >= $D800 and code <= $DFFF) then
+                let problem := "'{escape}' is not a Unicode scalar value"
+                error(var d, pos(n), message: "E0005 {problem}")
+
+{ A directive starts with a lower-case letter, as no declaration does that can follow one. }
+procedure checkDirective(var d: Diagnostics, n: PasthonNode)
+    var shown := ""
+    var at := pos(n)
+    for x in n.sons do
+        if isToken(x, PasthonTokenKind.ID) then
+            shown := text(x)
+            at := pos(x)
+    if shown <> "" and not isLower(Char(bytes(shown)[0])) then
+        error(var d, at, message: "E0040 directive '{shown}' must start with a lower-case letter")
+
+{ Checks token `n`. }
+procedure checkToken(var d: Diagnostics, n: PasthonNode)
+    if n.token = PasthonTokenKind.INT then
+        checkInt(var d, n)
+    else if n.token = PasthonTokenKind.ESCAPE then
+        checkEscape(var d, n, text(n))
+    else if n.token = PasthonTokenKind.CHAR then
+        let shown := text(n)
+        checkEscape(var d, n, slice(shown, 1, byteLength(shown) - 1))
+
+{ Checks `n` and what is in it; its lines start after `column` spaces. }
+{ `widths` has the indentation of each line, and `column` that of the block. }
+procedure checkNode(
+    var d: Diagnostics,
+    n: PasthonNode,
+    isUnit: Boolean,
+    widths: List[Integer],
+    column: Integer,
+)
+    case n.kind of
+        Token:
+            checkToken(var d, n)
+            return
+        File, TypeSection, ExternTypes, Block:
+            checkMarkers(var d, n)
+            if n.kind = PasthonNodeKind.ExternTypes then
+                checkExternTypes(var d, n)
+        Routine:
+            checkMarkers(var d, n)
+            checkContracts(var d, n)
+        TopItem:
+            if isUnit and length(n.sons) > 0 and not isBroken(n) then
+                if n.sons[0].kind in StatementKinds then
+                    let problem := "a unit can't contain top-level statements; move it into a function"
+                    error(var d, pos(n), message: "E0101 {problem}")
+        Directive:
+            checkDirective(var d, n)
+        Expression: checkExpression(var d, n)
+        Comparison, IsTest:
+            if isComparison(n.sons[0]) then
+                let problem := "comparisons can't be chained; write 'a < b and b < c'"
+                error(var d, pos(operatorOf(n)), message: "E0043 {problem}")
+        Arguments: checkArguments(var d, n)
+        List: checkList(var d, n)
+        ForIf: checkForIf(var d, n)
+        else: pass
+    for x in n.sons do
+        if isToken(x, PasthonTokenKind.INDENT) then
+            let width := widths[pos(x).line - 1]
+            checkIndent(var d, x, width, column)
+            column := width
+        else if length(x.sons) > 0 or isToken(x) then
+            checkNode(var d, x, isUnit, widths, column)
+
+{ Parses the text of a file. }
+export function parseSource(
+    source: String,
+    fileName: String := "input",
+    cache: ref PredictionCache := predictionCache(),
+): ParseResult[PasthonNode]
+    var state := initialState()
+    let text := normalized(source)
+    var result := parseFile(bytes(text), var state, fileName, cache)
+    let widths := for line in split(text, separator: "\n") do indentation(line)
+    let tree := result.tree
+    checkHeader(var result.diagnostics, tree)
+    checkUses(var result.diagnostics, tree)
+    checkNode(var result.diagnostics, tree, isUnit: isUnit(state), widths: widths, column: 0)
+    let marked := withBrackets(withBadTokens(reworded(result.diagnostics, worded), tree), tree)
+    let worded := oneErrorPerLine(withVariableNames(marked, tree))
+    result.diagnostics := withEscapes(withoutParserErrorsAfterLexical(worded), text)
+    return result
+
+{ `d` with the escape sequence in each error about one, as the compiler has it, unless it
+  starts with `\u`, whose errors the compiler words in other ways. }
+function withEscapes(d: Diagnostics, text: String): Diagnostics
+    let lines := split(text, separator: "\n")
+    for i := 0 to length(d.items) - 1 do
+        let x := d.items[i]
+        if x.message = "E0005 invalid escape sequence" and x.pos.line <= length(lines) then
+            let chars := collect(iter(lines[x.pos.line - 1]))
+            let k := x.pos.column  { the character after the backslash, from 0 }
+            if k < length(chars) and chars[k] <> 'u' then
+                d.items[i].message := "E0005 invalid escape sequence '\\{chars[k]}'"
+            else if k < length(chars) then
+                d.items[i].message := unicodeEscapeError(chars, k + 1)
+    return d
+
+{ What is wrong with the `\u` escape whose opening brace should be at `at` in `chars`. }
+function unicodeEscapeError(chars: List[Char], at: Integer): String
+    var digits := ""
+    var k := at + 1
+    if at < length(chars) and chars[at] = '{' then
+        while k < length(chars) and isHexDigit(chars[k]) do
+            digits := "{digits}{chars[k]}"
+            inc(var k)
+    let size := byteLength(digits)
+    if size >= 1 and size <= 6 and k < length(chars) and chars[k] = '}' then
+        return "E0005 '\\u\{{digits}}' is not a Unicode scalar value"
+    return "E0005 expected '\\u\{XXXX}' with 1 to 6 hex digits"
+
+const
+    LexicalCodes = [
+        "E0001", "E0002", "E0003", "E0004", "E0005", "E0006", "E0007", "E0008", "E0009", "E0011",
+        "E0012", "E0030", "E0814",
+    ]
+
+{ `d` without the errors of the parser on a line with an error in its tokens, as the
+  compiler leaves them out. An indentation between two levels is one that isn't a multiple
+  of 4, and the compiler reports no other. }
+function withoutParserErrorsAfterLexical(d: Diagnostics): Diagnostics
+    var lines: Set[Integer] := []
+    var items: List[Diagnostic] := []
+    for item in d.items do
+        var x := item
+        if startsWith(x.message, prefix: "unindent does not match") then
+            let width := x.pos.column - 1
+            if width mod IndentWidth = 0 then
+                continue
+            x.message := "E0002 indentation of {width} spaces is not a multiple of {IndentWidth}"
+            x.pos.column := 1
+        if slice(x.message, 0, 5) in LexicalCodes then
+            add(var lines, x.pos.line)
+        add(var items, x)
+    d.items := for x in items do if x.pos.line in lines and not (slice(x.message, 0, 5) in LexicalCodes) then continue else x
+    return d
+
+{ How many spaces `line` starts with. }
+function indentation(line: String): Integer
+    var width := 0
+    for c in line do
+        if c <> ' ' then
+            break
+        inc(var width)
+    return width
+
+{ A `uses` after another one, or after a declaration or statement. }
+procedure checkUses(var d: Diagnostics, tree: PasthonNode)
+    var first := true
+    for x in tree.sons do
+        if x.kind = PasthonNodeKind.Uses and not first then
+            let problem := "'uses' must come directly after the header, at most once"
+            error(var d, pos(x), message: "E0044 {problem}")
+        if x.kind in [PasthonNodeKind.Uses, PasthonNodeKind.TopItem, PasthonNodeKind.Marker] then
+            first := false
+
+procedure checkHeader(var d: Diagnostics, tree: PasthonNode)
+    for x in tree.sons do
+        if x.kind = PasthonNodeKind.Header then
+            return
+    if not isBroken(tree) then
+        let problem := "a file must start with 'program Name' or 'unit Name'"
+        let at := if pos(tree).line > 0 then pos(tree) else SourcePos(line: 1, column: 1)
+        error(var d, at, message: "E0045 {problem}")
+
+{ `text` without a byte order mark and with `\n` at the end of each line. }
+function normalized(text: String): String
+    if startsWith(text, prefix: "\u{FEFF}") then
+        text := slice(text, 3, byteLength(text))
+    if isNone(find(text, sub: "\r")) then
+        return text
+    let lines := replace(text, target: "\r\n", replacement: "\n")
+    return replace(lines, target: "\r", replacement: "\n")

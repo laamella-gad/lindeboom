@@ -1,0 +1,13 @@
+typedef int T;
+int x;
+T *p, *q[3];                /* declares p and q */
+int f(T x, int T) {
+  x * p;                    /* multiplies */
+  T * x;                    /* multiplies too: T is a parameter */
+  return (T) - x;           /* subtracts */
+}
+T g(int a) {
+  T * b;
+  if (a < 1) { int T; T = (a); } else b = (T) -a;
+  while (!a) a = f((T *) b, q[2]);
+}

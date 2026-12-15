@@ -1,7 +1,7 @@
 ---
 id: 22
 title: Semantic predicates
-status: open
+status: done
 labels: [parser, grammar]
 depends: [17, 30]
 ---
@@ -156,3 +156,5 @@ symbol table:
   `LDELIM : . { this.isLDelim() }? -> mode(Inside)` and
   `LBRACE : LBrace { this.startsSubTemplate() }? -> mode(SubTemplate)`.
   These are #30's lexer hooks, not parser predicates.
+
+Built in the Pasthon version only (#31, #36); the Nim version gets bug fixes only.

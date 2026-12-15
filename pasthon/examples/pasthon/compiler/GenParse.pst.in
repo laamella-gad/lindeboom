@@ -1,0 +1,1676 @@
+unit GenParse
+
+{ The syntax tree and diagnostics of a source, from the parser that Lindeboom generates from
+  `pasthon.ldb`, in the form of the compiler's own parser (`Parser`). The tree it gives
+  is converted node by node, with the compiler's spans, doc comments and end markers. }
+
+uses (
+    Ast, Diagnostics, LindeboomParser from "../lindeboom/runtime",
+    LindeboomPrediction from "../lindeboom/runtime",
+    PasthonSyntax from "../lindeboom/examples/pasthon",
+    PasthonTree from "../lindeboom/examples/pasthon", Source, Strings
+)
+
+type
+    N = PasthonNode
+
+    { What the conversion needs to know about the source. }
+    Conv = record
+        text: Text
+        { The code point at each byte offset of the source, and at its end. }
+        chars: List[Integer]
+        { The text of each doc comment on a line without code, by its last line. }
+        docs: Map[Integer, String]
+        nextId: Integer
+        { The byte offsets of end markers that close nothing they're next to: the parser
+          reported them. }
+        badMarkers: Set[Integer]
+
+    { A source file's tree and what is wrong with it. }
+    export Generated = record
+        export file: SourceFile
+        export diagnostics: List[Diagnostic]
+
+const
+    StmtKinds = [
+        PasthonNodeKind.VarDecl,
+        PasthonNodeKind.If,
+        PasthonNodeKind.While,
+        PasthonNodeKind.Repeat,
+        PasthonNodeKind.For,
+        PasthonNodeKind.Case,
+        PasthonNodeKind.Defer,
+        PasthonNodeKind.Simple,
+        PasthonNodeKind.Return,
+        PasthonNodeKind.Assert,
+        PasthonNodeKind.Discard,
+        PasthonNodeKind.Expression,
+    ]
+    ExprKinds = [
+        PasthonNodeKind.IfExpr,
+        PasthonNodeKind.ForExpr,
+        PasthonNodeKind.Lambda,
+        PasthonNodeKind.OperationExpr,
+    ]
+    OperationKinds = [
+        PasthonNodeKind.Call,
+        PasthonNodeKind.Index,
+        PasthonNodeKind.Member,
+        PasthonNodeKind.Prefix,
+        PasthonNodeKind.InnerNot,
+        PasthonNodeKind.Product,
+        PasthonNodeKind.Sum,
+        PasthonNodeKind.Comparison,
+        PasthonNodeKind.IsTest,
+        PasthonNodeKind.Not,
+        PasthonNodeKind.And,
+        PasthonNodeKind.Xor,
+        PasthonNodeKind.Or,
+        PasthonNodeKind.Int,
+        PasthonNodeKind.Real,
+        PasthonNodeKind.Char,
+        PasthonNodeKind.StringValue,
+        PasthonNodeKind.Word,
+        PasthonNodeKind.Name,
+        PasthonNodeKind.Paren,
+        PasthonNodeKind.Deref,
+        PasthonNodeKind.List,
+    ]
+    TypeKinds = [
+        PasthonNodeKind.RefType,
+        PasthonNodeKind.FunctionType,
+        PasthonNodeKind.ProcedureType,
+        PasthonNodeKind.ThisType,
+        PasthonNodeKind.NamedType,
+    ]
+    LayoutTokens = [
+        PasthonTokenKind.NEWLINE,
+        PasthonTokenKind.INDENT,
+        PasthonTokenKind.DEDENT,
+        PasthonTokenKind.EOF,
+    ]
+
+{ ------------------------------------------------------------------------ the entry }
+
+{ Parses `text`, the contents of `file`. Parses of several files are faster with one
+  `cache` for all. }
+export function generatedParse(
+    text: String,
+    file: String,
+    cache: ref PredictionCache := predictionCache(),
+): Generated
+    let src := textOf(text)
+    let r := parseSource(text, fileName: file, cache: cache)
+    var chars: List[Integer] := []
+    for i := 0 to length(src.chars) - 1 do
+        for k := 1 to utf8Size(src.chars[i]) do
+            add(var chars, i)
+    add(var chars, length(src.chars))
+    let c := new(Conv(text: src, chars: chars, docs: [:], nextId: 0, badMarkers: []))
+    var codeLines: Set[Integer] := []
+    addCodeLines(r.tree, var codeLines)
+    for t in r.hidden do
+        let s := span(src, chars[t.start], end: chars[t.stop])
+        if not (s.line in codeLines) and not (s.endLine in codeLines) then
+            c.docs[s.endLine] := sub(src, s.start, end: s.end)
+    let tree := r.tree
+    var leaves: List[N] := []
+    addLeaves(tree, var leaves)
+    var diagnostics: List[Diagnostic] := []
+    for x in r.diagnostics.items do
+        let d := diagnosticOf(
+            c,
+            tree,
+            leaves,
+            line: x.pos.line,
+            column: x.pos.column,
+            message: x.message,
+            file: file,
+        )
+        if d.code = "E0010" then
+            add(var c.badMarkers, d.span.start)
+        add(var diagnostics, d)
+    return Generated(file: sourceFile(c, tree), diagnostics: diagnostics)
+
+procedure addCodeLines(n: N, var lines: Set[Integer])
+    if isToken(n) then
+        if not (n.token in LayoutTokens) then
+            add(var lines, pos(n).line)
+        return
+    for x in n.sons do
+        addCodeLines(x, var lines)
+
+{ The outermost node that starts with the token `t`. }
+function outermostAt(n: N, t: N): Option[N]
+    let first := tokensOf(n)
+    if length(first) > 0 and startOf(first[0]) = startOf(t) then
+        return Some(n)
+    for x in n.sons do
+        if not isToken(x) and startOf(x) <= startOf(t) and startOf(t) < stopOf(x) then
+            return outermostAt(x, t)
+    return None
+
+{ The compiler's span for an error at byte `at`: the token there, or for some codes the
+  statement or the expression that starts there. }
+function diagnosticSpan(c: ref Conv, tree: N, leaves: List[N], at: Integer, code: String): Span
+    var token: Option[N] := None
+    for t in leaves do
+        if startOf(t) <= at and at < stopOf(t) and not isLayout(t) then
+            token := Some(t)
+        else if startOf(t) = at and stopOf(t) > at and t.token = PasthonTokenKind.NEWLINE and code <> "E0201" then
+            { the end of a line, to the start of the next }
+            token := Some(t)
+    if token is Some(t) then
+        if code = "E0047" or code = "E0101" or code = "E0046" then
+            if outermostAt(tree, t) is Some(outer) then
+                var node := outer
+                { a statement, not the item of the file around it }
+                while node.kind = PasthonNodeKind.TopItem and length(node.sons) > 0 do
+                    node := node.sons[0]
+                if code = "E0046" then
+                    { the target: what comes before ':=' }
+                    var ts := tokensOf(node)
+                    var k := 0
+                    while k < length(ts) and ts[k].token <> PasthonTokenKind.ColonEq do
+                        inc(var k)
+                    if k > 0 and k < length(ts) then
+                        let s := spanOf(c, ts[0])
+                        let e := spanOf(c, ts[k - 1])
+                        return Span(
+                            start: s.start,
+                            end: e.end,
+                            line: s.line,
+                            col: s.col,
+                            endLine: e.endLine,
+                            endCol: e.endCol,
+                        )
+                return spanOf(c, node)
+        { the token's own span, which for a newline `spanOf` doesn't give }
+        return span(c.text, c.chars[startOf(t)], end: c.chars[stopOf(t)])
+    let a := c.chars[min(at, length(c.chars) - 1)]
+    return span(c.text, a, end: a)
+
+function diagnosticOf(
+    c: ref Conv,
+    tree: N,
+    leaves: List[N],
+    line: Integer,
+    column: Integer,
+    message: String,
+    file: String,
+): Diagnostic
+    var code := "E0040"
+    var words := message
+    if byteLength(message) > 6 and startsWith(message, prefix: "E0") and slice(message, 5, 6) = " " then
+        code := slice(message, 0, 5)
+        words := slice(message, 6, byteLength(message))
+    var at := 0
+    if line >= 1 and line <= length(c.text.lineStarts) then
+        at := min(c.text.lineStarts[line - 1] + column - 1, length(c.text.chars))
+    var byte := 0
+    while byte < length(c.chars) - 1 and c.chars[byte] < at do
+        inc(var byte)
+    var where := span(c.text, at, end: at)
+    if code = "E0045" and startsWith(words, prefix: "a file must start") then
+        where := span(c.text, at, end: at)
+    else if startsWith(words, prefix: "unexpected character") then
+        where := span(c.text, at, end: min(at + 1, length(c.text.chars)))
+    else
+        where := diagnosticSpan(c, tree, leaves, byte, code)
+    return Diagnostic(
+        file: file,
+        span: where,
+        severity: Severity.Error,
+        code: code,
+        message: words,
+        fixes: fixesOf(c, leaves, code, words, where),
+    )
+
+{ The fixes the compiler's parser offers with an error: a corrected end marker, and ':='
+  for '=' in a statement. }
+function fixesOf(c: ref Conv, leaves: List[N], code: String, words: String, at: Span): List[Fix]
+    if code = "E0010" and endsWith(words, suffix: "'") then
+        let marker := "; expected '"
+        if find(words, sub: marker) is Some(k) then
+            let correct := slice(words, k + byteLength(marker), byteLength(words) - 1)
+            return [Fix(
+                description: "correct the end marker",
+                edits: [Edit(span: at, text: correct)],
+            )]
+    if code = "E0047" and endsWith(words, suffix: "did you mean ':='?") then
+        for t in leaves do
+            if t.token = PasthonTokenKind.Eq then
+                let s := spanOf(c, t)
+                if s.start >= at.start and s.end <= at.end then
+                    return [Fix(
+                        description: "assign with ':='",
+                        edits: [Edit(span: s, text: ":=")],
+                    )]
+    return []
+
+{ ------------------------------------------------------------------------ helpers }
+
+function newId(c: ref Conv): Integer
+    inc(var c.nextId)
+    return c.nextId
+
+function isLayout(n: N): Boolean
+    return isToken(n) and n.token in LayoutTokens
+
+procedure addTokens(n: N, var out: List[N])
+    if isToken(n) then
+        if not (n.token in LayoutTokens) then
+            add(var out, n)
+        return
+    for x in n.sons do
+        addTokens(x, var out)
+
+{ All tokens of `n`, those of the layout too. }
+procedure addLeaves(n: N, var out: List[N])
+    if isToken(n) then
+        add(var out, n)
+        return
+    for x in n.sons do
+        addLeaves(x, var out)
+
+{ The tokens of `n` but those of the layout. }
+function tokensOf(n: N): List[N]
+    var out: List[N] := []
+    addTokens(n, var out)
+    return out
+
+{ The span of `n` from its first token to its last, not counting those of the layout. }
+function spanOf(c: ref Conv, n: N): Span
+    let ts := tokensOf(n)
+    if length(ts) = 0 then
+        let at := if startOf(n) >= 0 then c.chars[startOf(n)] else 0
+        return span(c.text, at, end: at)
+    return span(c.text, c.chars[startOf(ts[0])], end: c.chars[stopOf(ts[length(ts) - 1])])
+
+function endPoint(s: Span): Span
+    return Span(
+        start: s.end,
+        end: s.end,
+        line: s.endLine,
+        col: s.endCol,
+        endLine: s.endLine,
+        endCol: s.endCol,
+    )
+
+function sonsOf(n: N, kinds: List[PasthonNodeKind]): List[N]
+    return for x in n.sons do if x.kind in kinds then x else continue
+
+function sonOf(n: N, kind: PasthonNodeKind): Option[N]
+    for x in n.sons do
+        if x.kind = kind then
+            return Some(x)
+    return None
+
+function tokenOf(n: N, kind: PasthonTokenKind): Option[N]
+    for x in n.sons do
+        if isToken(x, kind) then
+            return Some(x)
+    return None
+
+function tokensWith(n: N, kind: PasthonTokenKind): List[N]
+    return for x in n.sons do if isToken(x, kind) then x else continue
+
+function isBroken(n: N): Boolean
+    return isSome(sonOf(n, PasthonNodeKind.Error))
+
+function identOf(c: ref Conv, t: N): Ident
+    return Ident(span: spanOf(c, t), name: text(t))
+
+{ The labelled `name` of `n`, or an empty one where it would be. }
+function nameOf(c: ref Conv, n: N): Ident
+    let names := name(n)
+    if length(names) > 0 then
+        return identOf(c, names[0])
+    return Ident(span: endPoint(spanOf(c, n)), name: "")
+
+function docOf(c: ref Conv, start: Span): Option[String]
+    let line := start.line - 1
+    if line in c.docs then
+        return Some(braceDoc(c.docs[line]))
+    return None
+
+{ As the compiler's parser takes a doc comment. }
+function braceDoc(comment: String): String
+    var lines: List[String] := []
+    for l in split(slice(comment, 1, byteLength(comment) - 1), separator: "\n") do
+        let drop := if length(lines) = 0 then byteLength(l) else 2
+        var s := trimEnd(l)
+        var k := 0
+        while k < drop and startsWith(s, prefix: " ") do
+            s := slice(s, 1, byteLength(s))
+            k := k + 1
+        add(var lines, s)
+    while length(lines) > 1 and lines[length(lines) - 1] = "" do
+        removeLast(var lines)
+    if length(lines) > 1 and lines[0] = "" then
+        remove(var lines, 0)
+    return join(lines, separator: "\n")
+
+function trimEnd(s: String): String
+    let b := bytes(s)
+    var end := length(b)
+    while end > 0 and b[end - 1] = Byte(' ') do
+        end := end - 1
+    return slice(s, 0, end)
+
+{ -------------------------------------------------------------------- literals }
+
+function hexDigit(b: Byte): Integer
+    let ch := Char(b)
+    if ch >= '0' and ch <= '9' then
+        return Integer(b) - Integer(Byte('0'))
+    if ch >= 'a' and ch <= 'f' then
+        return Integer(b) - Integer(Byte('a')) + 10
+    if ch >= 'A' and ch <= 'F' then
+        return Integer(b) - Integer(Byte('A')) + 10
+    return 0
+
+function intValue(t: String): UInt64
+    var base := 10
+    var skip := 0
+    if startsWith(t, prefix: "$") then
+        base := 16
+        skip := 1
+    else if startsWith(t, prefix: "%") then
+        base := 2
+        skip := 1
+    let big: UInt64 := 18446744073709551615
+    let b := UInt64(base)
+    var value: UInt64 := 0
+    let digits := bytes(t)
+    for i := skip to length(digits) - 1 do
+        if digits[i] <> Byte('_') then
+            let d := UInt64(hexDigit(digits[i]))
+            if value > (big - d) div b then
+                return 0
+            value := value * b + d
+    return value
+
+{ The text that escape `e` stands for, `\n` or `\u{48}`. }
+function escapeValue(e: String): String
+    let simple := case e of
+        "\\n": "\n"
+        "\\t": "\t"
+        "\\r": "\r"
+        "\\0": "\0"
+        "\\\\": "\\"
+        "\\\"": "\""
+        "\\'": "'"
+        "\\\{": "\{"
+        else: ""
+    if simple <> "" or not startsWith(e, prefix: "\\u") then
+        return simple
+    var code := 0
+    let digits := bytes(e)
+    for i := 3 to length(digits) - 2 do
+        code := code * 16 + hexDigit(digits[i])
+    if (code >= $D800 and code <= $DFFF) or code > $10FFFF then
+        return "\u{FFFD}"
+    return toString(Char(code))
+
+function charValue(t: String): Char
+    let inner := slice(t, 1, byteLength(t) - 1)
+    let decoded := if startsWith(inner, prefix: "\\") then escapeValue(inner) else inner
+    for ch in decoded do
+        return ch
+    return Char(0)
+
+{ ------------------------------------------------------------------- the file }
+
+function sourceFile(c: ref Conv, n: N): SourceFile
+    var kind := "program"
+    var fileName := Ident(span: span(c.text, 0, end: 0), name: "")
+    var directives: List[Directive] := []
+    var units: List[Ident] := []
+    var sources: List[Option[UnitSource]] := []
+    var items: List[TopItem] := []
+    var seenHeader := false
+    var parts: List[N] := []
+    for x in n.sons do
+        if x.kind = PasthonNodeKind.Header then
+            parts := concat(parts, x.sons)
+        else
+            add(var parts, x)
+    for x in parts do
+        if x.kind = PasthonNodeKind.Directive then
+            add(var directives, directiveOf(c, x))
+        else if isToken(x, PasthonTokenKind.Program) or isToken(x, PasthonTokenKind.Unit) then
+            kind := text(x)
+            seenHeader := true
+        else if isToken(x, PasthonTokenKind.ID) and seenHeader and fileName.name = "" then
+            fileName := identOf(c, x)
+        else if x.kind = PasthonNodeKind.Uses then
+            usesOf(c, x, var units, var sources)
+        else if x.kind = PasthonNodeKind.TopItem then
+            if topItemOf(c, x) is Some(item) then
+                add(var items, item)
+        else if x.kind = PasthonNodeKind.Marker and takes(c, x) then
+            let count := length(items)
+            if count > 0 then
+                items[count - 1] := markedTop(items[count - 1], markerSpan(c, x))
+    return SourceFile(
+        span: spanOf(c, n),
+        kind: kind,
+        name: fileName,
+        units: units,
+        sources: sources,
+        items: items,
+        directives: directives,
+    )
+
+procedure usesOf(c: ref Conv, n: N, var units: List[Ident], var sources: List[Option[UnitSource]])
+    for u in sonsOf(n, [PasthonNodeKind.UsedUnit]) do
+        if length(tokensWith(u, PasthonTokenKind.ID)) = 0 then
+            continue
+        add(var units, nameOf(c, u))
+        let ids := tokensWith(u, PasthonTokenKind.ID)
+        if length(ids) < 2 then
+            add(var sources, None)
+            continue
+        { `from` is the second identifier; what follows it is the source }
+        let after := tokensOf(u)
+        let start := spanOf(c, after[2])
+        let all := spanOf(c, u)
+        let whole := Span(
+            start: start.start,
+            end: all.end,
+            line: start.line,
+            col: start.col,
+            endLine: all.endLine,
+            endCol: all.endCol,
+        )
+        let none := Ident(span: start, name: "")
+        if sonOf(u, PasthonNodeKind.PlainString) is Some(s) then
+            add(var sources, Some(UnitSource(
+                span: whole,
+                url: plainValue(s),
+                constUnit: none,
+                constName: none,
+            )))
+        else if length(ids) >= 4 then
+            let source := UnitSource(
+                span: whole,
+                url: "",
+                constUnit: identOf(c, ids[2]),
+                constName: identOf(c, ids[3]),
+            )
+            add(var sources, Some(source))
+        else
+            add(var sources, None)
+
+{ Whether the end marker `n` closes what comes before it: the parser didn't report it. }
+function takes(c: ref Conv, n: N): Boolean
+    return not (markerSpan(c, n).start in c.badMarkers)
+
+function markerSpan(c: ref Conv, n: N): Span
+    if tokenOf(n, PasthonTokenKind.END_MARKER) is Some(t) then
+        return spanOf(c, t)
+    return spanOf(c, n)
+
+function declItem(d: Decl): TopItem
+    return d
+
+function stmtItem(s: Stmt): TopItem
+    return s
+
+function topItemOf(c: ref Conv, n: N): Option[TopItem]
+    var directives: List[Directive] := []
+    for x in n.sons do
+        case x.kind of
+            Directive:
+                add(var directives, directiveOf(c, x))
+            TypeSection, ConstSection:
+                return Some(declItem(sectionOf(c, x)))
+            ExternBlock:
+                return Some(declItem(externBlockOf(c, x)))
+            Routine, TestBlock, DirectiveDecl:
+                return Some(declItem(declarationOf(c, x, directives)))
+            Error:
+                return Some(stmtItem(ErrorStmt(span: spanOf(c, n))))
+            else:
+                if x.kind in StmtKinds then
+                    return Some(stmtItem(stmtOf(c, x)))
+    return None
+
+{ ------------------------------------------------------------------- end markers }
+
+function markedStmt(s: Stmt, at: Span): Stmt
+    case s of
+        If(x):
+            var y := x
+            if isNone(y.endMarker) then
+                y.endMarker := Some(at)
+            return y
+        While(x):
+            var y := x
+            if isNone(y.endMarker) then
+                y.endMarker := Some(at)
+            return y
+        ForRange(x):
+            var y := x
+            if isNone(y.endMarker) then
+                y.endMarker := Some(at)
+            return y
+        ForIn(x):
+            var y := x
+            if isNone(y.endMarker) then
+                y.endMarker := Some(at)
+            return y
+        Case(x):
+            var y := x
+            if isNone(y.endMarker) then
+                y.endMarker := Some(at)
+            return y
+        Defer(x):
+            var y := x
+            if y.body is Block(_) and isNone(y.endMarker) then
+                y.endMarker := Some(at)
+            return y
+        else: return s
+
+function markedDecl(d: Decl, at: Span): Decl
+    case d of
+        Routine(x):
+            var y := x
+            if isNone(y.endMarker) then
+                y.endMarker := Some(at)
+            return y
+        TestBlock(x):
+            var y := x
+            if isNone(y.endMarker) then
+                y.endMarker := Some(at)
+            return y
+        ExternBlock(x):
+            var y := x
+            if isNone(y.endMarker) then
+                y.endMarker := Some(at)
+            return y
+        else: return d
+
+function markedTop(t: TopItem, at: Span): TopItem
+    case t of
+        Decl(d): return declItem(markedDecl(d, at: at))
+        Stmt(s): return stmtItem(markedStmt(s, at: at))
+
+function markedType(d: TypeDecl, at: Span): TypeDecl
+    if isNone(d.endMarker) and (d.body is RecordType(_) or d.body is TraitType(_)) then
+        d.endMarker := Some(at)
+    return d
+
+{ ------------------------------------------------------------------- directives }
+
+function directiveOf(c: ref Conv, n: N): Directive
+    let ids := tokensWith(n, PasthonTokenKind.ID)
+    var unitName: Option[Ident] := None
+    var dName := Ident(span: spanOf(c, n), name: "")
+    if length(ids) > 0 then
+        dName := identOf(c, ids[length(ids) - 1])
+    if length(ids) > 1 then
+        unitName := Some(identOf(c, ids[0]))
+    let args := if sonOf(n, PasthonNodeKind.Arguments) is Some(a) then argsOf(c, a) else []
+    return Directive(span: spanOf(c, n), unitName: unitName, name: dName, args: args)
+
+function directivesOf(c: ref Conv, n: N): List[Directive]
+    var out: List[Directive] := []
+    for x in sonsOf(n, [PasthonNodeKind.Directive]) do
+        add(var out, directiveOf(c, x))
+    return out
+
+{ ----------------------------------------------------------------- declarations }
+
+function sectionOf(c: ref Conv, n: N): Decl
+    if n.kind = PasthonNodeKind.ConstSection then
+        var decls: List[ConstDecl] := []
+        for x in sonsOf(n, [PasthonNodeKind.ConstDecl]) do
+            let start := spanOf(c, x)
+            let value := firstExpr(c, x)
+            add(var decls, ConstDecl(
+                span: start,
+                exported: isSome(tokenOf(x, PasthonTokenKind.Export)),
+                name: nameOf(c, x),
+                value: value,
+                doc: docOf(c, start),
+                directives: directivesOf(c, x),
+            ))
+        return ConstSection(span: spanOf(c, n), decls: decls)
+    return TypeSection(span: spanOf(c, n), decls: typeDeclsOf(c, n))
+
+function typeDeclsOf(c: ref Conv, n: N): List[TypeDecl]
+    var decls: List[TypeDecl] := []
+    for x in n.sons do
+        if x.kind = PasthonNodeKind.TypeDecl then
+            add(var decls, typeDeclOf(c, x))
+        else if x.kind = PasthonNodeKind.Marker and length(decls) > 0 and takes(c, x) then
+            let last := length(decls) - 1
+            decls[last] := markedType(decls[last], markerSpan(c, x))
+    return decls
+
+function typeDeclOf(c: ref Conv, n: N): TypeDecl
+    let start := spanOf(c, n)
+    let params := if sonOf(n, PasthonNodeKind.TypeParameters) is Some(p) then typeParamsOf(c, p) else []
+    var body: TypeBody := errorType(c, n)
+    for x in n.sons do
+        case x.kind of
+            RecordType, TraitType, UnionType, EnumType, OtherType, SubrangeType:
+                body := typeBodyOf(c, x)
+            else: pass
+    return TypeDecl(
+        span: start,
+        exported: isSome(tokenOf(n, PasthonTokenKind.Export)),
+        name: nameOf(c, n),
+        params: params,
+        body: body,
+        doc: docOf(c, start),
+        endMarker: None,
+        directives: directivesOf(c, n),
+    )
+
+function errorType(c: ref Conv, n: N): TypeExpr
+    let s := endPoint(spanOf(c, n))
+    return TypeName(span: s, parts: [""], args: [], partSpans: [s])
+
+function typeBodyOf(c: ref Conv, n: N): TypeBody
+    let s := spanOf(c, n)
+    case n.kind of
+        RecordType:
+            return RecordType(
+                span: s,
+                fields: fieldsOf(c, n),
+                c: false,
+                isWrapper: if key(n) is Some(k) then text(k) = "wrapper" else false,
+            )
+        TraitType:
+            var fields: List[FieldDecl] := []
+            var routines: List[Signature] := []
+            for x in sonsOf(n, [PasthonNodeKind.TraitMember]) do
+                let start := spanOf(c, x)
+                if sonOf(x, PasthonNodeKind.Signature) is Some(sig) then
+                    var r := signatureOf(c, sig)
+                    r.doc := docOf(c, start)
+                    r.directives := directivesOf(c, x)
+                    add(var routines, r)
+                else
+                    add(var fields, fieldOf(c, x, exported: false))
+            return TraitType(span: s, fields: fields, routines: routines)
+        UnionType:
+            return UnionType(span: s, variants: typesOf(c, n))
+        EnumType:
+            var members: List[Ident] := []
+            var memberDirectives: List[List[Directive]] := []
+            var any := false
+            for m in sonsOf(n, [PasthonNodeKind.EnumMember]) do
+                add(var members, nameOf(c, m))
+                let list := directivesOf(c, m)
+                any := any or length(list) > 0
+                add(var memberDirectives, list)
+            return EnumType(
+                span: s,
+                members: members,
+                memberDirectives: if any then memberDirectives else [],
+            )
+        SubrangeType:
+            return SubrangeType(span: s, low: exprOf(c, low(n)), high: exprOf(c, high(n)))
+        else:
+            let variants := typesOf(c, n)
+            if length(variants) = 1 then
+                return variants[0]
+            if length(variants) = 0 then
+                return errorType(c, n)
+            return UnionType(span: s, variants: variants)
+
+function fieldsOf(c: ref Conv, n: N): List[FieldDecl]
+    var out: List[FieldDecl] := []
+    for x in sonsOf(n, [PasthonNodeKind.Field]) do
+        add(var out, fieldOf(c, x, exported: isSome(tokenOf(x, PasthonTokenKind.Export))))
+    return out
+
+function fieldOf(c: ref Conv, n: N, exported: Boolean): FieldDecl
+    let start := spanOf(c, n)
+    let types := typesOf(c, n)
+    let exprs := sonsOf(n, ExprKinds)
+    return FieldDecl(
+        span: start,
+        exported: exported,
+        name: nameOf(c, n),
+        declType: if length(types) > 0 then types[0] else errorType(c, n),
+        default: if length(exprs) > 0 then Some(exprOf(c, exprs[0])) else None,
+        doc: docOf(c, start),
+        directives: directivesOf(c, n),
+    )
+
+function typeParamsOf(c: ref Conv, n: N): List[TypeParam]
+    var out: List[TypeParam] := []
+    for x in sonsOf(n, [PasthonNodeKind.TypeParameter]) do
+        add(var out, TypeParam(span: spanOf(c, x), name: nameOf(c, x), bounds: typesOf(c, x)))
+    return out
+
+function declarationOf(c: ref Conv, n: N, directives: List[Directive]): Decl
+    var start := spanOf(c, n)
+    if length(directives) > 0 then
+        start := join(directives[0].span, b: start)
+    case n.kind of
+        TestBlock:
+            let body := if sonOf(n, PasthonNodeKind.Block) is Some(b) then blockOf(c, b) else emptyBlock(c, n)
+            let testName := if sonOf(n, PasthonNodeKind.PlainString) is Some(s) then plainValue(s) else ""
+            return TestBlock(
+                span: spanOf(c, n),
+                name: testName,
+                body: body,
+                endMarker: None,
+                directives: directives,
+            )
+        DirectiveDecl:
+            var targets: List[Ident] := []
+            for t in sonsOf(n, [PasthonNodeKind.Target]) do
+                add(var targets, Ident(span: spanOf(c, t), name: text(t)))
+            var params: List[Param] := []
+            for p in sonsOf(n, [PasthonNodeKind.Parameter]) do
+                add(var params, paramOf(c, p))
+            return DirectiveDecl(
+                span: start,
+                exported: isSome(tokenOf(n, PasthonTokenKind.Export)),
+                name: nameOf(c, n),
+                params: params,
+                targets: targets,
+                doc: docOf(c, start),
+            )
+        else:
+            var sig := signatureOf(c, theSon(n, PasthonNodeKind.Signature))
+            sig.directives := directives
+            var pre: List[Expr] := []
+            var post: List[Expr] := []
+            for x in sonsOf(n, [PasthonNodeKind.Contract]) do
+                let e := firstExpr(c, x)
+                if key(x) is Some(k) and text(k) = "requires" then
+                    add(var pre, e)
+                else
+                    add(var post, e)
+            let stmts := stmtsOf(c, n)
+            let ids := tokensWith(n, PasthonTokenKind.ID)
+            return Routine(
+                span: start,
+                exported: isSome(tokenOf(n, PasthonTokenKind.Export)),
+                isUnsafe: isSome(tokenOf(n, PasthonTokenKind.Unsafe)),
+                isOperator: length(ids) > 0,
+                sig: sig,
+                pre: pre,
+                post: post,
+                body: Block(span: blockSpan(stmts, fallback: sig.span), stmts: stmts),
+                doc: docOf(c, start),
+                endMarker: None,
+            )
+
+function theSon(n: N, kind: PasthonNodeKind): N
+    if sonOf(n, kind) is Some(x) then
+        return x
+    return n
+
+function signatureOf(c: ref Conv, n: N): Signature
+    let isFunction := isSome(tokenOf(n, PasthonTokenKind.Function))
+    let params := if sonOf(n, PasthonNodeKind.Parameters) is Some(ps) then paramsOf(c, ps) else []
+    let tps := if sonOf(n, PasthonNodeKind.TypeParameters) is Some(t) then typeParamsOf(c, t) else []
+    let result: Option[TypeExpr] := if result(n) is Some(r) then Some(typeOf(c, r)) else None
+    return Signature(
+        span: spanOf(c, n),
+        isFunction: isFunction,
+        name: nameOf(c, n),
+        typeParams: tps,
+        params: params,
+        result: result,
+        doc: None,
+    )
+
+function paramsOf(c: ref Conv, n: N): List[Param]
+    var out: List[Param] := []
+    for p in sonsOf(n, [PasthonNodeKind.Parameter]) do
+        add(var out, paramOf(c, p))
+    return out
+
+function paramOf(c: ref Conv, n: N): Param
+    let list := directivesOf(c, n)
+    let isVar := isSome(tokenOf(n, PasthonTokenKind.Var))
+    if isSome(tokenOf(n, PasthonTokenKind.DotDotDot)) then
+        return Param(
+            span: spanOf(c, tokensOf(n)[0]),
+            isVar: false,
+            names: [],
+            declType: None,
+            default: None,
+            isThis: false,
+            isVarargs: true,
+            directives: list,
+        )
+    if tokenOf(n, PasthonTokenKind.This2) is Some(t) then
+        return Param(
+            span: spanOf(c, n),
+            isVar: isVar,
+            names: [Ident(span: spanOf(c, t), name: "this")],
+            declType: None,
+            default: None,
+            isThis: true,
+            isVarargs: false,
+            directives: list,
+        )
+    let types := typesOf(c, n)
+    let exprs := sonsOf(n, ExprKinds)
+    return Param(
+        span: spanOf(c, n),
+        isVar: isVar,
+        names: for x in name(n) do identOf(c, x),
+        declType: if length(types) > 0 then Some(types[0]) else None,
+        default: if length(exprs) > 0 then Some(exprOf(c, exprs[0])) else None,
+        isThis: false,
+        isVarargs: false,
+        directives: list,
+    )
+
+function externBlockOf(c: ref Conv, n: N): Decl
+    var decls: List[ExternItem] := []
+    for x in sonsOf(n, [PasthonNodeKind.ExternTypes, PasthonNodeKind.ExternRoutine]) do
+        if x.kind = PasthonNodeKind.ExternTypes then
+            var types: List[TypeDecl] := []
+            for decl in typeDeclsOf(c, x) do
+                var d := decl
+                if d.body is RecordType(r) then
+                    let fields := for f in r.fields do exportedField(f)
+                    d.body := RecordType(span: r.span, fields: fields, c: true, isWrapper: false)
+                add(var types, d)
+            decls := concat(decls, [externTypes(TypeSection(span: spanOf(c, x), decls: types))])
+        else
+            let start := spanOf(c, x)
+            var sig := signatureOf(c, theSon(x, PasthonNodeKind.Signature))
+            sig.directives := directivesOf(c, x)
+            let symbol: Option[String] := if sonOf(x, PasthonNodeKind.PlainString) is Some(s) then Some(plainValue(s)) else None
+            let d := ExternDecl(
+                span: start,
+                id: newId(c),
+                exported: isSome(tokenOf(x, PasthonTokenKind.Export)),
+                sig: sig,
+                symbol: symbol,
+                doc: docOf(c, start),
+            )
+            decls := concat(decls, [externDecl(d)])
+    let library := if sonOf(n, PasthonNodeKind.PlainString) is Some(s) then plainValue(s) else ""
+    return ExternBlock(span: spanOf(c, n), library: library, decls: decls, endMarker: None)
+
+function exportedField(f: FieldDecl): FieldDecl
+    f.exported := true
+    return f
+
+function externTypes(s: TypeSection): ExternItem
+    return s
+
+function externDecl(d: ExternDecl): ExternItem
+    return d
+
+{ ------------------------------------------------------------------------ types }
+
+function typesOf(c: ref Conv, n: N): List[TypeExpr]
+    var out: List[TypeExpr] := []
+    for x in sonsOf(n, TypeKinds) do
+        add(var out, typeOf(c, x))
+    return out
+
+function typeOf(c: ref Conv, n: N): TypeExpr
+    let s := spanOf(c, n)
+    case n.kind of
+        RefType:
+            let inner := typesOf(c, n)
+            let target := if length(inner) > 0 then inner[0] else errorType(c, n)
+            return RefType(span: spanOf(c, tokensOf(n)[0]), target: target)
+        FunctionType, ProcedureType:
+            let params := if sonOf(n, PasthonNodeKind.TypeList) is Some(l) then typesOf(c, l) else []
+            let results := typesOf(c, n)
+            return FuncType(
+                span: s,
+                isFunction: n.kind = PasthonNodeKind.FunctionType,
+                params: params,
+                result: if length(results) > 0 then Some(results[0]) else None,
+            )
+        ThisType:
+            return TypeName(span: s, parts: ["This"], args: [], partSpans: [s])
+        else:
+            let ids := tokensWith(n, PasthonTokenKind.ID)
+            let args := if sonOf(n, PasthonNodeKind.Items) is Some(items) then itemsOf(c, items, asTypes: true) else []
+            return TypeName(
+                span: s,
+                parts: for t in ids do text(t),
+                args: args,
+                partSpans: for t in ids do spanOf(c, t),
+            )
+
+function itemsOf(c: ref Conv, n: N, asTypes: Boolean): List[TypeOrExpr]
+    var out: List[TypeOrExpr] := []
+    for x in sonsOf(n, [
+        PasthonNodeKind.RefItem,
+        PasthonNodeKind.FunctionItem,
+        PasthonNodeKind.ProcedureItem,
+        PasthonNodeKind.ExprItem,
+    ]) do
+        case x.kind of
+            RefItem:
+                let inner := typesOf(c, x)
+                let target := if length(inner) > 0 then inner[0] else errorType(c, x)
+                add(var out, typeItem(RefType(span: spanOf(c, tokensOf(x)[0]), target: target)))
+            FunctionItem, ProcedureItem:
+                let params := if sonOf(x, PasthonNodeKind.TypeList) is Some(l) then typesOf(c, l) else []
+                let results := typesOf(c, x)
+                let f := FuncType(
+                    span: spanOf(c, x),
+                    isFunction: x.kind = PasthonNodeKind.FunctionItem,
+                    params: params,
+                    result: if length(results) > 0 then Some(results[0]) else None,
+                )
+                add(var out, typeItem(f))
+            else:
+                let e := firstExpr(c, x)
+                if isThisType(e) then
+                    let s := exprSpan(e)
+                    add(var out, typeItem(TypeName(
+                        span: s,
+                        parts: ["This"],
+                        args: [],
+                        partSpans: [s],
+                    )))
+                else if asTypes then
+                    add(var out, asType(exprItem(e)))
+                else
+                    add(var out, exprItem(e))
+    return out
+
+function isThisType(e: Expr): Boolean
+    if e is Name(x) then
+        return x.name = "This"
+    return false
+
+function typeItem(t: TypeExpr): TypeOrExpr
+    return t
+
+function exprItem(e: Expr): TypeOrExpr
+    return e
+
+function nameType(t: TypeName): TypeExpr
+    return t
+
+function asType(x: TypeOrExpr): TypeOrExpr
+    case x of
+        TypeExpr(_): return x
+        Expr(e):
+            case exprToType(e) of
+                Some(t): return typeItem(nameType(t))
+                None: return x
+
+function exprToType(e: Expr): Option[TypeName]
+    case e of
+        Name(n):
+            return Some(TypeName(span: n.span, parts: [n.name], args: [], partSpans: [n.span]))
+        FieldAccess(f):
+            case exprToType(f.target) of
+                Some(inner):
+                    if length(inner.args) = 0 then
+                        return Some(TypeName(
+                            span: f.span,
+                            parts: concat(inner.parts, [f.name.name]),
+                            args: [],
+                            partSpans: concat(inner.partSpans, [f.name.span]),
+                        ))
+                    return None
+                None: return None
+        Index(x):
+            case exprToType(x.target) of
+                Some(inner):
+                    if length(inner.args) = 0 then
+                        return Some(TypeName(
+                            span: x.span,
+                            parts: inner.parts,
+                            args: for item in x.items do asType(item),
+                            partSpans: inner.partSpans,
+                        ))
+                    return None
+                None: return None
+        else: return None
+
+{ ------------------------------------------------------------------- statements }
+
+function blockSpan(stmts: List[Stmt], fallback: Span): Span
+    if length(stmts) = 0 then
+        return endPoint(fallback)
+    return join(stmtSpan(stmts[0]), b: stmtSpan(stmts[length(stmts) - 1]))
+
+{ The statements among the sons of `n`, with the end markers after them. }
+function stmtsOf(c: ref Conv, n: N): List[Stmt]
+    var out: List[Stmt] := []
+    for x in n.sons do
+        if x.kind in StmtKinds then
+            add(var out, stmtOf(c, x))
+        else if x.kind = PasthonNodeKind.Marker and length(out) > 0 and takes(c, x) then
+            let last := length(out) - 1
+            out[last] := markedStmt(out[last], markerSpan(c, x))
+        else if x.kind = PasthonNodeKind.Error then
+            add(var out, ErrorStmt(span: spanOf(c, x)))
+    return out
+
+function emptyBlock(c: ref Conv, n: N): Block
+    return Block(span: endPoint(spanOf(c, n)), stmts: [])
+
+function blockOf(c: ref Conv, n: N): Block
+    let stmts := stmtsOf(c, n)
+    return Block(span: blockSpan(stmts, fallback: spanOf(c, n)), stmts: stmts)
+
+function armBodyOf(c: ref Conv, n: N): ArmBody
+    if sonOf(n, PasthonNodeKind.Block) is Some(b) then
+        return blockOf(c, b)
+    let stmts := sonsOf(n, StmtKinds)
+    if length(stmts) > 0 then
+        return stmtOf(c, stmts[0])
+    return emptyBlock(c, n)
+
+function firstExpr(c: ref Conv, n: N): Expr
+    let exprs := sonsOf(n, ExprKinds)
+    if length(exprs) > 0 then
+        return exprOf(c, exprs[0])
+    return ErrorExpr(span: endPoint(spanOf(c, n)), id: newId(c))
+
+function exprsOf(c: ref Conv, n: N): List[Expr]
+    var out: List[Expr] := []
+    for x in sonsOf(n, ExprKinds) do
+        add(var out, exprOf(c, x))
+    return out
+
+function valueOf(c: ref Conv, n: N): Expr
+    if sonOf(n, PasthonNodeKind.Value) is Some(v) then
+        return rhsOf(c, v)
+    return ErrorExpr(span: endPoint(spanOf(c, n)), id: newId(c))
+
+{ The right side of `:=` or `return`, maybe a `case` expression, also as a lambda's body. }
+function rhsOf(c: ref Conv, n: N): Expr
+    let heads := sonsOf(n, [PasthonNodeKind.LambdaHead])
+    if sonOf(n, PasthonNodeKind.CaseExpr) is Some(ce) then
+        var body: Expr := caseExprOf(c, ce)
+        let end := spanOf(c, n)
+        for i := length(heads) - 1 downto 0 do
+            let s := join(spanOf(c, heads[i]), b: end)
+            body := Lambda(span: s, id: newId(c), params: paramsOfHead(c, heads[i]), body: body)
+        return body
+    return firstExpr(c, n)
+
+function paramsOfHead(c: ref Conv, n: N): List[Ident]
+    var out: List[Ident] := []
+    for x in sonsOf(n, [PasthonNodeKind.LoopName]) do
+        add(var out, identOf(c, x))
+    return out
+
+function stmtOf(c: ref Conv, n: N): Stmt
+    let s := spanOf(c, n)
+    if isBroken(n) then
+        return ErrorStmt(span: s)
+    case n.kind of
+        VarDecl:
+            let types := typesOf(c, n)
+            return VarDecl(
+                span: s,
+                mutable: if key(n) is Some(k) then text(k) = "var" else false,
+                name: nameOf(c, n),
+                declType: if length(types) > 0 then Some(types[0]) else None,
+                value: valueOf(c, n),
+            )
+        If:
+            let conds := exprsOf(c, n)
+            let blocks := for b in sonsOf(n, [PasthonNodeKind.Block]) do blockOf(c, b)
+            var branches: List[CondBlock] := []
+            for i := 0 to min(length(conds), length(blocks)) - 1 do
+                let span := join(exprSpan(conds[i]), b: blocks[i].span)
+                add(var branches, CondBlock(span: span, cond: conds[i], body: blocks[i]))
+            let elseBody: Option[Block] := if length(blocks) > length(conds) then Some(blocks[length(blocks) - 1]) else None
+            return If(span: s, branches: branches, elseBody: elseBody, endMarker: None)
+        While:
+            let body := if sonOf(n, PasthonNodeKind.Block) is Some(b) then blockOf(c, b) else emptyBlock(c, n)
+            return While(span: s, cond: firstExpr(c, n), body: body, endMarker: None)
+        Repeat:
+            let body := if sonOf(n, PasthonNodeKind.Block) is Some(b) then blockOf(c, b) else emptyBlock(c, n)
+            return Repeat(span: s, body: body, cond: firstExpr(c, n))
+        For:
+            let head := forClauseOf(c, theSon(n, PasthonNodeKind.ForClause))
+            let body := if sonOf(n, PasthonNodeKind.Block) is Some(b) then blockOf(c, b) else emptyBlock(c, n)
+            return withBody(head, body, span: s)
+        Case:
+            var arms: List[CaseArm] := []
+            for a in sonsOf(n, [PasthonNodeKind.CaseArm]) do
+                let ls := labelsOf(c, theSon(a, PasthonNodeKind.Labels))
+                add(var arms, CaseArm(span: spanOf(c, a), labels: ls, body: armBodyOf(c, a)))
+            return Case(span: s, subject: firstExpr(c, n), arms: arms, endMarker: None)
+        Defer:
+            return Defer(span: s, body: armBodyOf(c, n), endMarker: None)
+        Simple:
+            if key(n) is Some(k) then
+                case text(k) of
+                    "break": return Break(span: s)
+                    "pass": return Pass(span: s)
+                    else: return Continue(span: s)
+            return ErrorStmt(span: s)
+        Return:
+            if sonOf(n, PasthonNodeKind.Value) is Some(_) then
+                return Return(span: s, value: Some(valueOf(c, n)))
+            return Return(span: s, value: None)
+        Assert:
+            let exprs := exprsOf(c, n)
+            if length(exprs) = 0 then
+                return ErrorStmt(span: s)
+            return Assert(
+                span: s,
+                cond: exprs[0],
+                message: if length(exprs) > 1 then Some(exprs[1]) else None,
+            )
+        Discard:
+            let discard := if tokenOf(n, PasthonTokenKind.DISCARD) is Some(t) then text(t) else "_"
+            return Discard(span: s, name: discard, value: valueOf(c, n))
+        else:
+            let target := firstExpr(c, n)
+            if isSome(tokenOf(n, PasthonTokenKind.ColonEq)) then
+                return Assign(span: s, target: target, value: valueOf(c, n))
+            return ExprStmt(span: s, expr: target)
+
+{ `for x in e` or `for i := a to b`, with an empty body. }
+function forClauseOf(c: ref Conv, n: N): Stmt
+    let s := spanOf(c, n)
+    let body := Block(span: endPoint(s), stmts: [])
+    let exprs := exprsOf(c, n)
+    if isSome(tokenOf(n, PasthonTokenKind.ColonEq)) and length(exprs) >= 2 then
+        return ForRange(
+            span: s,
+            variable: nameOf(c, n),
+            start: exprs[0],
+            stop: exprs[1],
+            down: if key(n) is Some(k) then text(k) = "downto" else false,
+            body: body,
+            endMarker: None,
+        )
+    let vars := for x in sonsOf(n, [PasthonNodeKind.LoopName]) do identOf(c, x)
+    let iterable: Expr := if length(exprs) > 0 then exprs[0] else ErrorExpr(span: endPoint(s), id: newId(c))
+    return ForIn(span: s, vars: vars, iterable: iterable, body: body, endMarker: None)
+
+function withBody(head: Stmt, body: Block, span: Span): Stmt
+    case head of
+        ForRange(x):
+            var y := x
+            y.body := body
+            y.span := span
+            return y
+        ForIn(x):
+            var y := x
+            y.body := body
+            y.span := span
+            return y
+        else:
+            return head
+
+function labelsOf(c: ref Conv, n: N): List[Label]
+    var out: List[Label] := []
+    for x in sonsOf(n, [PasthonNodeKind.VariantLabel, PasthonNodeKind.ValueLabel]) do
+        add(var out, labelOf(c, x))
+    return out
+
+function labelOf(c: ref Conv, n: N): Label
+    let s := spanOf(c, n)
+    if n.kind = PasthonNodeKind.VariantLabel or n.kind = PasthonNodeKind.VariantPattern then
+        let ids := tokensWith(n, PasthonTokenKind.ID)
+        let first := if length(ids) > 0 then spanOf(c, ids[0]) else s
+        let variant := TypeName(
+            span: first,
+            parts: [if length(ids) > 0 then text(ids[0]) else ""],
+            args: [],
+            partSpans: [first],
+        )
+        let binding := if sonOf(n, PasthonNodeKind.LoopName) is Some(b) then identOf(c, b) else Ident(span: s, name: "")
+        return VariantLabel(span: s, variant: variant, binding: binding)
+    let exprs := exprsOf(c, n)
+    if length(exprs) >= 2 then
+        return RangeLabel(span: s, low: exprs[0], high: exprs[1])
+    let value: Expr := if length(exprs) > 0 then exprs[0] else ErrorExpr(span: s, id: newId(c))
+    return ValueLabel(span: exprSpan(value), value: value)
+
+function caseExprOf(c: ref Conv, n: N): Expr
+    var arms: List[CaseExprArm] := []
+    for a in sonsOf(n, [PasthonNodeKind.CaseExprArm]) do
+        let ls := labelsOf(c, theSon(a, PasthonNodeKind.Labels))
+        add(var arms, CaseExprArm(span: spanOf(c, a), labels: ls, value: firstExpr(c, a)))
+    return CaseExpr(span: spanOf(c, n), id: newId(c), subject: firstExpr(c, n), arms: arms)
+
+{ ------------------------------------------------------------------ expressions }
+
+function exprOf(c: ref Conv, n: N): Expr
+    let s := spanOf(c, n)
+    if isBroken(n) then
+        return ErrorExpr(span: s, id: newId(c))
+    case n.kind of
+        IfExpr:
+            return ifExprOf(c, n)
+        ForExpr:
+            return forExprOf(c, n)
+        Lambda:
+            let params := paramsOfHead(c, theSon(n, PasthonNodeKind.LambdaHead))
+            return Lambda(span: s, id: newId(c), params: params, body: firstExpr(c, n))
+        OperationExpr:
+            if length(n.sons) > 0 then
+                return operationOf(c, n.sons[0])
+            return ErrorExpr(span: s, id: newId(c))
+        else:
+            if n.kind in OperationKinds then
+                return operationOf(c, n)
+            return ErrorExpr(span: s, id: newId(c))
+
+{ `if a then b else if c then d else e` as one expression with two branches. }
+function ifExprOf(c: ref Conv, n: N): Expr
+    var branches: List[CondExpr] := []
+    var current := n
+    while true do
+        let parts := sonsOf(current, ExprKinds)
+        if length(parts) < 2 then
+            return ErrorExpr(span: spanOf(c, n), id: newId(c))
+        let cond := exprOf(c, parts[0])
+        let value := exprOf(c, parts[1])
+        add(var branches, CondExpr(
+            span: join(exprSpan(cond), b: exprSpan(value)),
+            cond: cond,
+            value: value,
+        ))
+        if length(parts) < 3 then
+            let missing := ErrorExpr(span: endPoint(exprSpan(value)), id: newId(c))
+            return IfExpr(
+                span: spanOf(c, n),
+                id: newId(c),
+                branches: branches,
+                elseValue: missing,
+                hasElse: false,
+            )
+        if parts[2].kind = PasthonNodeKind.IfExpr and not isBroken(parts[2]) then
+            current := parts[2]
+            continue
+        return IfExpr(
+            span: spanOf(c, n),
+            id: newId(c),
+            branches: branches,
+            elseValue: exprOf(c, parts[2]),
+            hasElse: true,
+        )
+    return ErrorExpr(span: spanOf(c, n), id: newId(c))
+
+{ A `for` expression: its clauses, as loops each the only statement of the one before. }
+function forExprOf(c: ref Conv, n: N): Expr
+    let span := spanOf(c, n)
+    let heads := for h in sonsOf(n, [PasthonNodeKind.ForClause]) do forClauseOf(c, h)
+    let bodies := sonsOf(n, [
+        PasthonNodeKind.ForIf,
+        PasthonNodeKind.ForNested,
+        PasthonNodeKind.ForLambda,
+        PasthonNodeKind.ForValue,
+    ])
+    var loop: Stmt := ErrorStmt(span: endPoint(span))
+    if length(bodies) > 0 then
+        loop := forBodyOf(c, bodies[0])
+    for i := length(heads) - 1 downto 0 do
+        let inner := Block(span: stmtSpan(loop), stmts: [loop])
+        loop := withBody(heads[i], inner, span: join(stmtSpan(heads[i]), b: span))
+    return ForExpr(span: span, id: newId(c), loop: loop)
+
+function forBodyOf(c: ref Conv, n: N): Stmt
+    let s := spanOf(c, n)
+    case n.kind of
+        ForNested:
+            let e := forExprOf(c, n)
+            return ForValue(span: exprSpan(e), value: Some(e))
+        ForLambda:
+            let params := paramsOfHead(c, theSon(n, PasthonNodeKind.LambdaHead))
+            let e := Lambda(span: s, id: newId(c), params: params, body: firstExpr(c, n))
+            return ForValue(span: s, value: Some(e))
+        ForValue:
+            if length(n.sons) > 0 then
+                let e := operationOf(c, n.sons[0])
+                return ForValue(span: exprSpan(e), value: Some(e))
+            return ErrorStmt(span: s)
+        else:
+            let conds := exprsOf(c, n)
+            let items := for x in sonsOf(n, [PasthonNodeKind.ForItem]) do forItemOf(c, x)
+            var values: List[Expr] := []
+            for item in items do
+                if item is ForValue(v) then
+                    if v.value is Some(e) then
+                        add(var values, e)
+            if length(values) = length(items) and length(values) = length(conds) + 1 then
+                var branches: List[CondExpr] := []
+                for i := 0 to length(conds) - 1 do
+                    let bs := join(exprSpan(conds[i]), b: exprSpan(values[i]))
+                    add(var branches, CondExpr(span: bs, cond: conds[i], value: values[i]))
+                let e := IfExpr(
+                    span: s,
+                    id: newId(c),
+                    branches: branches,
+                    elseValue: values[length(values) - 1],
+                    hasElse: true,
+                )
+                return ForValue(span: s, value: Some(e))
+            if length(items) <> length(conds) + 1 then
+                return ErrorStmt(span: s)
+            var branches: List[CondBlock] := []
+            for i := 0 to length(conds) - 1 do
+                let item := items[i]
+                let bs := join(exprSpan(conds[i]), b: stmtSpan(item))
+                add(var branches, CondBlock(
+                    span: bs,
+                    cond: conds[i],
+                    body: Block(span: stmtSpan(item), stmts: [item]),
+                ))
+            let last := items[length(items) - 1]
+            return If(
+                span: s,
+                branches: branches,
+                elseBody: Some(Block(span: stmtSpan(last), stmts: [last])),
+                endMarker: None,
+            )
+
+function forItemOf(c: ref Conv, n: N): Stmt
+    let s := spanOf(c, n)
+    if isSome(tokenOf(n, PasthonTokenKind.Continue)) then
+        return Continue(span: s)
+    if isSome(tokenOf(n, PasthonTokenKind.Break)) then
+        return ForValue(span: s, value: None)
+    let e := firstExpr(c, n)
+    return ForValue(span: exprSpan(e), value: Some(e))
+
+function operandsOf(c: ref Conv, n: N): List[Expr]
+    var out: List[Expr] := []
+    for x in sonsOf(n, OperationKinds) do
+        add(var out, operationOf(c, x))
+    return out
+
+function operatorOf(n: N): Option[N]
+    if op(n) is Some(o) then
+        return Some(o)
+    for x in n.sons do
+        if isToken(x) then
+            return Some(x)
+    return None
+
+function operationOf(c: ref Conv, n: N): Expr
+    let s := spanOf(c, n)
+    if isBroken(n) then
+        return ErrorExpr(span: s, id: newId(c))
+    case n.kind of
+        Call:
+            let callee := operandsOf(c, n)
+            let args := if sonOf(n, PasthonNodeKind.Arguments) is Some(a) then argsOf(c, a) else []
+            if length(callee) = 0 then
+                return ErrorExpr(span: s, id: newId(c))
+            return Call(span: s, id: newId(c), callee: callee[0], args: args)
+        Index:
+            let target := operandsOf(c, n)
+            let items := if sonOf(n, PasthonNodeKind.Items) is Some(i) then itemsOf(c, i, asTypes: false) else []
+            if length(target) = 0 then
+                return ErrorExpr(span: s, id: newId(c))
+            return Index(span: s, id: newId(c), target: target[0], items: items)
+        Member:
+            let target := operandsOf(c, n)
+            if length(target) = 0 then
+                return ErrorExpr(span: s, id: newId(c))
+            return FieldAccess(span: s, id: newId(c), target: target[0], name: nameOf(c, n))
+        Prefix, InnerNot, Not:
+            let operand := operandsOf(c, n)
+            let o := operatorOf(n)
+            if length(operand) = 0 or isNone(o) then
+                return ErrorExpr(span: s, id: newId(c))
+            return Unary(span: s, id: newId(c), op: text(get(o)), operand: operand[0])
+        Product, Sum, Comparison, And, Xor, Or:
+            let operands := operandsOf(c, n)
+            var opToken: Option[N] := op(n)
+            if isNone(opToken) then
+                for x in n.sons do
+                    if isToken(x) then
+                        opToken := Some(x)
+            if length(operands) < 2 or isNone(opToken) then
+                return ErrorExpr(span: s, id: newId(c))
+            return Binary(
+                span: s,
+                id: newId(c),
+                op: text(get(opToken)),
+                left: operands[0],
+                right: operands[1],
+                opSpan: spanOf(c, get(opToken)),
+            )
+        IsTest:
+            let operands := operandsOf(c, n)
+            let patterns := sonsOf(n, [
+                PasthonNodeKind.VariantPattern,
+                PasthonNodeKind.ValuePattern,
+            ])
+            let isToken := tokenOf(n, PasthonTokenKind.Is)
+            if length(operands) = 0 or length(patterns) = 0 or isNone(isToken) then
+                return ErrorExpr(span: s, id: newId(c))
+            let lb := patternOf(c, patterns[0])
+            return IsExpr(
+                span: s,
+                id: newId(c),
+                subject: operands[0],
+                label: lb,
+                opSpan: spanOf(c, get(isToken)),
+            )
+        Int:
+            return IntLit(span: s, id: newId(c), value: intValue(text(n)))
+        Real:
+            return RealLit(span: s, id: newId(c), digits: replace(text(n), target: "_", replacement: ""))
+        Char:
+            return CharLit(span: s, id: newId(c), value: charValue(text(n)))
+        StringValue:
+            return stringOf(c, theSon(n, PasthonNodeKind.String))
+        Word:
+            case text(n) of
+                "true": return BoolLit(span: s, id: newId(c), value: true)
+                "false": return BoolLit(span: s, id: newId(c), value: false)
+                else: return Name(span: s, id: newId(c), name: text(n))
+        Name:
+            return Name(span: s, id: newId(c), name: text(n))
+        Paren:
+            return Paren(span: s, id: newId(c), inner: firstExpr(c, n))
+        Deref:
+            return Deref(span: s, id: newId(c), target: firstExpr(c, n))
+        List:
+            return listOf(c, n)
+        else:
+            return ErrorExpr(span: s, id: newId(c))
+
+function patternOf(c: ref Conv, n: N): Label
+    if n.kind = PasthonNodeKind.VariantPattern then
+        return labelOf(c, n)
+    let s := spanOf(c, n)
+    let ids := tokensWith(n, PasthonTokenKind.ID)
+    if length(ids) = 0 then
+        return ValueLabel(span: s, value: ErrorExpr(span: s, id: newId(c)))
+    var e: Expr := Name(span: spanOf(c, ids[0]), id: newId(c), name: text(ids[0]))
+    for i := 1 to length(ids) - 1 do
+        let part := identOf(c, ids[i])
+        e := FieldAccess(span: join(exprSpan(e), b: part.span), id: newId(c), target: e, name: part)
+    if sonOf(n, PasthonNodeKind.Items) is Some(items) then
+        e := Index(span: s, id: newId(c), target: e, items: itemsOf(c, items, asTypes: false))
+    return ValueLabel(span: s, value: e)
+
+function argsOf(c: ref Conv, n: N): List[Arg]
+    var out: List[Arg] := []
+    for a in sonsOf(n, [PasthonNodeKind.Argument]) do
+        let names := name(a)
+        add(var out, Arg(
+            span: spanOf(c, a),
+            id: newId(c),
+            name: if length(names) > 0 then Some(identOf(c, names[0])) else None,
+            isVar: isSome(tokenOf(a, PasthonTokenKind.Var)),
+            value: firstExpr(c, a),
+        ))
+    return out
+
+function listOf(c: ref Conv, n: N): Expr
+    let s := spanOf(c, n)
+    let entries := sonsOf(n, [PasthonNodeKind.Entry])
+    let isMap := isSome(tokenOf(n, PasthonTokenKind.Colon)) or (length(entries) > 0 and isColonEntry(entries[0]))
+    if isMap then
+        var out: List[MapEntry] := []
+        for e in entries do
+            let parts := exprsOf(c, e)
+            if length(parts) >= 2 then
+                add(var out, MapEntry(
+                    span: join(exprSpan(parts[0]), b: exprSpan(parts[1])),
+                    key: parts[0],
+                    value: parts[1],
+                ))
+        return MapLit(span: s, id: newId(c), entries: out)
+    var items: List[Expr] := []
+    for e in entries do
+        let parts := exprsOf(c, e)
+        if length(parts) >= 2 and op(e) is Some(o) then
+            add(var items, Binary(
+                span: join(exprSpan(parts[0]), b: exprSpan(parts[1])),
+                id: newId(c),
+                op: text(o),
+                left: parts[0],
+                right: parts[1],
+                opSpan: spanOf(c, o),
+            ))
+        else if length(parts) > 0 then
+            add(var items, parts[0])
+    return ListLit(span: s, id: newId(c), items: items)
+
+function isColonEntry(e: N): Boolean
+    if op(e) is Some(o) then
+        return text(o) = ":"
+    return false
+
+{ ---------------------------------------------------------------------- strings }
+
+type
+    { The text of a string so far, and its placeholders. }
+    StringParts = record
+        parts: List[InterpPart]
+        buffer: String
+        { The spaces at the end of `buffer` that came from the source. }
+        spaces: Integer
+        { In a text block, at the start of a line, where its indentation is dropped. }
+        atLineStart: Boolean
+        indent: Integer
+        isBlock: Boolean
+        hasPlaceholder: Boolean
+        { The line break after the opening `"""` was seen. }
+        afterStart: Boolean
+
+procedure addText(var p: StringParts, text: String)
+    if p.isBlock and p.atLineStart then
+        var k := 0
+        while k < p.indent and slice(text, k, k + 1) = " " do
+            inc(var k)
+        text := slice(text, k, byteLength(text))
+        p.atLineStart := false
+    p.buffer := "{p.buffer}{text}"
+    let trimmed := trimEnd(text)
+    if byteLength(trimmed) = 0 then
+        p.spaces := p.spaces + byteLength(text)
+    else
+        p.spaces := byteLength(text) - byteLength(trimmed)
+
+procedure dropSpaces(var p: StringParts)
+    p.buffer := slice(p.buffer, 0, byteLength(p.buffer) - p.spaces)
+    p.spaces := 0
+
+procedure flush(var p: StringParts)
+    if p.buffer <> "" then
+        add(var p.parts, textPart(p.buffer))
+    p.buffer := ""
+    p.spaces := 0
+
+function textPart(s: String): InterpPart
+    return TextPart(text: s)
+
+function exprPart(e: Expr): InterpPart
+    return e
+
+function formatPart(e, width: Expr, decimals: Option[Expr], zeros: Boolean): InterpPart
+    return FormatPart(value: e, width: width, decimals: decimals, zeros: zeros)
+
+{ The parts of a string or text block, `n`. }
+function partsOf(c: ref Conv, n: N): StringParts
+    var p := StringParts(
+        parts: [],
+        buffer: "",
+        spaces: 0,
+        atLineStart: true,
+        indent: 0,
+        isBlock: false,
+        hasPlaceholder: false,
+        afterStart: false,
+    )
+    if tokenOf(n, PasthonTokenKind.BLOCK_END) is Some(e) then
+        p.isBlock := true
+        p.indent := byteLength(text(e)) - 4
+    for x in n.sons do
+        if x.kind = PasthonNodeKind.Placeholder then
+            flush(var p)
+            p.hasPlaceholder := true
+            p.atLineStart := false
+            add(var p.parts, placeholderOf(c, x))
+        else if isToken(x) then
+            case x.token of
+                TEXT:
+                    addText(var p, text(x))
+                BLOCK_START:
+                    { its line break is the first BLOCK_TEXT, which isn't part of the text }
+                    p.atLineStart := false
+                BLOCK_TEXT:
+                    if text(x) = "\n" and not p.atLineStart and p.buffer = "" and length(p.parts) = 0 and not p.afterStart then
+                        p.afterStart := true
+                        p.atLineStart := true
+                    else if text(x) = "\n" then
+                        dropSpaces(var p)
+                        p.buffer := "{p.buffer}\n"
+                        p.atLineStart := true
+                    else
+                        addText(var p, text(x))
+                ESCAPE:
+                    p.atLineStart := false
+                    p.buffer := "{p.buffer}{escapeValue(text(x))}"
+                    p.spaces := 0
+                else: pass
+    if p.isBlock then
+        dropSpaces(var p)
+    flush(var p)
+    return p
+
+function placeholderOf(c: ref Conv, n: N): InterpPart
+    let exprs := sonsOf(n, ExprKinds)
+    let value: Expr := if length(exprs) > 0 then exprOf(c, exprs[0]) else ErrorExpr(span: spanOf(c, n), id: newId(c))
+    if width(n) is Some(w) then
+        let widthExpr := exprOf(c, w)
+        let ts := tokensOf(w)
+        let zeros := length(ts) = 1 and isToken(ts[0], PasthonTokenKind.INT) and startsWith(text(ts[0]), prefix: "0") and byteLength(text(ts[0])) > 1
+        let decimals: Option[Expr] := if decimals(n) is Some(d) then Some(exprOf(c, d)) else None
+        return formatPart(value, widthExpr, decimals, zeros: zeros)
+    return exprPart(value)
+
+function stringOf(c: ref Conv, n: N): Expr
+    let p := partsOf(c, n)
+    let s := spanOf(c, n)
+    if not p.hasPlaceholder then
+        var value := ""
+        for part in p.parts do
+            if part is TextPart(t) then
+                value := "{value}{t}"
+        return StringLit(span: s, id: newId(c), value: value)
+    return InterpString(span: s, id: newId(c), parts: p.parts)
+
+{ The text of a string without placeholders. }
+function plainValue(n: N): String
+    let c := new(Conv(text: textOf(""), chars: [0], docs: [:], nextId: 0, badMarkers: []))
+    var value := ""
+    for part in partsOf(c, n).parts do
+        if part is TextPart(t) then
+            value := "{value}{t}"
+    return value

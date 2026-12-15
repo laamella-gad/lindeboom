@@ -1,0 +1,1305 @@
+# Cases with modes and hooks, run by Hooked.pst through `lindeboom parse --tree`. A case is
+# a grammar `T`, the rest of its hooks unit, and inputs with what the command prints.
+#
+# The ones with names like `ActionHidesPreds` are the SemPredEvalParser descriptors of ANTLR
+# 4's runtime tests (and three from other groups), at commit
+# 7d5770395bb7b02eb56e7c62662cb1d7c08f42a3; see tests/antlr for their license. The actions
+# in them that print became labels of alternatives, and arguments of rules became state.
+# PredicateDependentOnArg2 is PredicateDependentOnArg without the printing.
+
+===== ActionHidesPreds
+----- grammar
+grammar T;
+options { state = Number; }
+s : a+ ;
+a : @one ID &isOne # alt1 | @two ID &isTwo # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+type
+    export Number = record
+        export i: Integer
+
+export function initialState(): Number
+    return Number(i: 0)
+
+export procedure one(view: TView, n: TNode, var state: Number)
+    state.i := 1
+
+export procedure two(view: TView, n: TNode, var state: Number)
+    state.i := 2
+
+export function isOne(view: TView, state: Number): Boolean
+    return state.i = 1
+
+export function isTwo(view: TView, state: Number): Boolean
+    return state.i = 2
+----- input
+x x y
+----- output
+s
+├── alt1
+│   └── ID "x"
+├── alt1
+│   └── ID "x"
+└── alt1
+    └── ID "y"
+
+===== ActionsHidePredsInGlobalFOLLOW
+----- grammar
+grammar T;
+options { state = Number; }
+s : e @nothing &isTrue '!' ;
+t : e @nothing &isFalse ID ;
+e : ID | ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+type
+    export Number = record
+        export i: Integer
+
+export function initialState(): Number
+    return Number(i: 0)
+
+export procedure nothing(view: TView, n: TNode, var state: Number)
+    pass
+
+export function isTrue(view: TView, state: Number): Boolean
+    return true
+
+export function isFalse(view: TView, state: Number): Boolean
+    return false
+----- input
+a!
+----- output
+T.ldb:4:1: warning: rule 't' is not reachable from start rule 's'
+s
+├── e
+│   └── ID "a"
+└── '!'
+
+===== DepedentPredsInGlobalFOLLOW
+----- grammar
+grammar T;
+options { state = Number; }
+s : @set a ;
+a : e &is99 '!' ;
+b : e &is99 ID ;
+e : ID | ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+type
+    export Number = record
+        export i: Integer
+
+export function initialState(): Number
+    return Number(i: 0)
+
+export procedure set(view: TView, n: TNode, var state: Number)
+    state.i := 99
+
+export function is99(view: TView, state: Number): Boolean
+    return state.i = 99
+----- input
+a!
+----- output
+T.ldb:5:1: warning: rule 'b' is not reachable from start rule 's'
+s
+└── a
+    ├── e
+    │   └── ID "a"
+    └── '!'
+
+===== DependentPredNotInOuterCtxShouldBeIgnored
+----- grammar
+grammar T;
+options { state = Number; }
+s : b ';' | b '.' ;
+b : @two a ;
+a : &isOne ID # alt1 | &isTwo ID # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+type
+    export Number = record
+        export i: Integer
+
+export function initialState(): Number
+    return Number(i: 0)
+
+export procedure two(view: TView, n: TNode, var state: Number)
+    state.i := 2
+
+export function isOne(view: TView, state: Number): Boolean
+    return state.i = 1
+
+export function isTwo(view: TView, state: Number): Boolean
+    return state.i = 2
+----- input
+a;
+----- output
+s
+├── b
+│   └── alt2
+│       └── ID "a"
+└── ';'
+
+===== DisabledAlternative
+----- grammar
+grammar T;
+s : content+ EOF ;
+content : anything | &no . ;
+anything : ANY_CHAR ;
+ANY_CHAR : [_a-zA-Z0-9] ;
+----- hooks
+export function no(view: TView): Boolean
+    return false
+----- input
+hello
+----- output
+s
+├── content
+│   └── anything
+│       └── ANY_CHAR "h"
+├── content
+│   └── anything
+│       └── ANY_CHAR "e"
+├── content
+│   └── anything
+│       └── ANY_CHAR "l"
+├── content
+│   └── anything
+│       └── ANY_CHAR "l"
+└── content
+    └── anything
+        └── ANY_CHAR "o"
+
+===== IndependentPredNotPassedOuterCtxToAvoidCastException
+----- grammar
+grammar T;
+s : b ';' | b '.' ;
+b : a ;
+a : &no ID # alt1 | &yes ID # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function yes(view: TView): Boolean
+    return true
+
+export function no(view: TView): Boolean
+    return false
+----- input
+a;
+----- output
+s
+├── b
+│   └── alt2
+│       └── ID "a"
+└── ';'
+
+===== NoTruePredsThrowsNoViableAlt
+----- grammar
+grammar T;
+s : a a ;
+a : &no ID INT # alt1 | &no ID INT # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function no(view: TView): Boolean
+    return false
+----- input
+y 3 x 4
+----- output
+input:1:1: error: unexpected ID 'y'
+1 error
+s
+├── error
+├── error
+│   ├── ID "y"
+│   └── INT "3"
+└── error
+    ├── ID "x"
+    └── INT "4"
+
+===== Order
+----- grammar
+grammar T;
+options { state = Number; }
+s : a @nothing a ;
+a : ID # alt1 | &isTrue ID # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+type
+    export Number = record
+        export i: Integer
+
+export function initialState(): Number
+    return Number(i: 0)
+
+export procedure nothing(view: TView, n: TNode, var state: Number)
+    pass
+
+export function isTrue(view: TView, state: Number): Boolean
+    return true
+----- input
+x y
+----- output
+s
+├── alt1
+│   └── ID "x"
+└── alt1
+    └── ID "y"
+
+===== ParserProperty
+----- grammar
+grammar T;
+a : &yes ID ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function yes(view: TView): Boolean
+    return true
+----- input
+abc
+----- output
+a
+└── ID "abc"
+
+===== PredFromAltTestedInLoopBack
+----- grammar
+grammar T;
+file : para para EOF ;
+para : content NL NL ;
+content : ('s' | 'x' | &notTwo NL)+ ;
+NL : '\n' ;
+----- hooks
+export function notTwo(view: TView): Boolean
+    return look(view, 2) <> TTokenKind.NL
+----- input
+s
+
+
+x
+
+----- output
+input:5:1: error: expected 's', 'x' or NL but found end of input
+1 error
+file
+├── para
+│   ├── content
+│   │   └── 's'
+│   ├── NL "\n"
+│   └── NL "\n"
+└── para
+    ├── content
+    │   ├── NL "\n"
+    │   ├── 'x'
+    │   └── error
+    ├── NL "\n"
+    └── error
+----- input
+s
+
+
+x
+
+
+----- output
+file
+├── para
+│   ├── content
+│   │   └── 's'
+│   ├── NL "\n"
+│   └── NL "\n"
+└── para
+    ├── content
+    │   ├── NL "\n"
+    │   └── 'x'
+    ├── NL "\n"
+    └── NL "\n"
+
+===== PredicateDependentOnArg
+----- grammar
+grammar T;
+options { state = Number; }
+s : @two a @one a ;
+a : &isOne ID # alt1 | &isTwo ID # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+type
+    export Number = record
+        export i: Integer
+
+export function initialState(): Number
+    return Number(i: 0)
+
+export procedure one(view: TView, n: TNode, var state: Number)
+    state.i := 1
+
+export procedure two(view: TView, n: TNode, var state: Number)
+    state.i := 2
+
+export function isOne(view: TView, state: Number): Boolean
+    return state.i = 1
+
+export function isTwo(view: TView, state: Number): Boolean
+    return state.i = 2
+----- input
+a b
+----- output
+s
+├── alt2
+│   └── ID "a"
+└── alt1
+    └── ID "b"
+
+===== PredicatedIfIfElse
+----- grammar
+grammar T;
+s : stmt EOF ;
+stmt : ifStmt | ID ;
+ifStmt : 'if' ID stmt ('else' stmt | &notElse) ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function notElse(view: TView): Boolean
+    return look(view, 1) <> TTokenKind.Else
+----- input
+if x if x a else b
+----- output
+s
+└── stmt
+    └── ifStmt
+        ├── 'if'
+        ├── ID "x"
+        └── stmt
+            └── ifStmt
+                ├── 'if'
+                ├── ID "x"
+                ├── stmt
+                │   └── ID "a"
+                ├── 'else'
+                └── stmt
+                    └── ID "b"
+
+===== PredsInGlobalFOLLOW
+----- grammar
+grammar T;
+s : e &yes '!' ;
+t : e &no ID ;
+e : ID | ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function yes(view: TView): Boolean
+    return true
+
+export function no(view: TView): Boolean
+    return false
+----- input
+a!
+----- output
+T.ldb:3:1: warning: rule 't' is not reachable from start rule 's'
+s
+├── e
+│   └── ID "a"
+└── '!'
+
+===== PredTestedEvenWhenUnAmbig
+----- grammar
+grammar T;
+primary : ID # alt1 | &no 'enum' # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function no(view: TView): Boolean
+    return false
+----- input
+abc
+----- output
+alt1
+└── ID "abc"
+----- input
+enum
+----- output
+input:1:1: error: unexpected 'enum'
+1 error
+alt2
+└── error
+    └── 'enum'
+
+===== RewindBeforePredEval
+----- grammar
+grammar T;
+s : a a ;
+a : &isX ID INT # alt1 | &isY ID INT # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function isX(view: TView): Boolean
+    return lookText(view, 1) = "x"
+
+export function isY(view: TView): Boolean
+    return lookText(view, 1) = "y"
+----- input
+y 3 x 4
+----- output
+s
+├── alt2
+│   ├── ID "y"
+│   └── INT "3"
+└── alt1
+    ├── ID "x"
+    └── INT "4"
+
+===== SemPredFailOption
+----- grammar
+grammar T;
+s : a ;
+a : a ID &no # two | ID # one ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function no(view: TView): Boolean
+    return false
+----- input
+x y z
+----- output
+input:1:5: error: unexpected ID 'z'
+1 error
+s
+├── two
+│   ├── one
+│   │   └── ID "x"
+│   ├── ID "y"
+│   └── error
+└── error
+    └── ID "z"
+
+===== Simple
+----- grammar
+grammar T;
+s : a a a ;
+a : &no ID # alt1 | &yes ID # alt2 | INT # alt3 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function yes(view: TView): Boolean
+    return true
+
+export function no(view: TView): Boolean
+    return false
+----- input
+x y 3
+----- output
+s
+├── alt2
+│   └── ID "x"
+├── alt2
+│   └── ID "y"
+└── alt3
+    └── INT "3"
+
+===== SimpleValidate
+----- grammar
+grammar T;
+s : a ;
+a : &no ID # alt1 | &yes INT # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function yes(view: TView): Boolean
+    return true
+
+export function no(view: TView): Boolean
+    return false
+----- input
+x
+----- output
+input:1:1: error: unexpected ID 'x'
+1 error
+s
+└── alt1
+    └── error
+        └── ID "x"
+
+===== SimpleValidate2
+----- grammar
+grammar T;
+s : a a a ;
+a : &no ID # alt1 | &yes INT # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function yes(view: TView): Boolean
+    return true
+
+export function no(view: TView): Boolean
+    return false
+----- input
+3 4 x
+----- output
+input:1:5: error: unexpected ID 'x'
+1 error
+s
+├── alt2
+│   └── INT "3"
+├── alt2
+│   └── INT "4"
+├── alt1
+│   └── error
+└── error
+    └── ID "x"
+
+===== ToLeft
+----- grammar
+grammar T;
+s : a+ ;
+a : &no ID # alt1 | &yes ID # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function yes(view: TView): Boolean
+    return true
+
+export function no(view: TView): Boolean
+    return false
+----- input
+x x y
+----- output
+s
+├── alt2
+│   └── ID "x"
+├── alt2
+│   └── ID "x"
+└── alt2
+    └── ID "y"
+
+===== ToLeftWithVaryingPredicate
+----- grammar
+grammar T;
+options { state = Number; }
+s : (@next a)+ ;
+a : &isEven ID # alt1 | &isOdd ID # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+type
+    export Number = record
+        export i: Integer
+
+export function initialState(): Number
+    return Number(i: 0)
+
+export procedure next(view: TView, n: TNode, var state: Number)
+    inc(var state.i)
+
+export function isEven(view: TView, state: Number): Boolean
+    return state.i mod 2 = 0
+
+export function isOdd(view: TView, state: Number): Boolean
+    return state.i mod 2 <> 0
+----- input
+x x y
+----- output
+s
+├── alt2
+│   └── ID "x"
+├── alt1
+│   └── ID "x"
+└── alt2
+    └── ID "y"
+
+===== TwoUnpredicatedAlts
+----- grammar
+grammar T;
+s : a ';' a ;
+a : ID # alt1 | ID # alt2 | &no ID # alt3 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function no(view: TView): Boolean
+    return false
+----- input
+x; y
+----- output
+s
+├── alt1
+│   └── ID "x"
+├── ';'
+└── alt1
+    └── ID "y"
+
+===== TwoUnpredicatedAltsAndOneOrthogonalAlt
+----- grammar
+grammar T;
+s : a ';' a ';' a ;
+a : INT # alt1 | ID # alt2 | ID # alt3 | &no ID # alt4 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function no(view: TView): Boolean
+    return false
+----- input
+34; x; y
+----- output
+s
+├── alt1
+│   └── INT "34"
+├── ';'
+├── alt2
+│   └── ID "x"
+├── ';'
+└── alt2
+    └── ID "y"
+
+===== UnpredicatedPathsInAlt
+----- grammar
+grammar T;
+s : a # alt1 | b # alt2 ;
+a : &no ID INT | ID INT ;
+b : ID ID ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function no(view: TView): Boolean
+    return false
+----- input
+x 4
+----- output
+alt1
+└── a
+    ├── ID "x"
+    └── INT "4"
+
+===== ValidateInDFA
+----- grammar
+grammar T;
+s : a ';' a ;
+a : &no ID # alt1 | &yes INT # alt2 ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function yes(view: TView): Boolean
+    return true
+
+export function no(view: TView): Boolean
+    return false
+----- input
+x ; y
+----- output
+input:1:1: error: unexpected ID 'x'
+input:1:5: error: unexpected ID 'y'
+2 errors
+s
+├── alt1
+│   └── error
+│       └── ID "x"
+├── ';'
+└── alt1
+    └── error
+        └── ID "y"
+
+===== predicates in every kind of decision
+----- grammar
+grammar T;
+s : (&isA ID)? (&isB ID)* (ID | &yes INT) (&isC ID)+ ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function yes(view: TView): Boolean
+    return true
+
+export function isA(view: TView): Boolean
+    return lookText(view, 1) = "a"
+
+export function isB(view: TView): Boolean
+    return lookText(view, 1) = "b"
+
+export function isC(view: TView): Boolean
+    return lookText(view, 1) = "c"
+----- input
+a b b x c c
+----- output
+s
+├── ID "a"
+├── ID "b"
+├── ID "b"
+├── ID "x"
+├── ID "c"
+└── ID "c"
+----- input
+x c
+----- output
+s
+├── ID "x"
+└── ID "c"
+----- input
+a
+----- output
+input:1:2: error: expected ID or INT but found end of input
+1 error
+s
+└── error
+    └── ID "a"
+----- input
+c c d
+----- output
+input:1:5: error: unexpected ID 'd'
+1 error
+s
+├── ID "c"
+├── ID "c"
+└── error
+    └── ID "d"
+
+===== a predicate on an operator
+----- grammar
+grammar T;
+s : e EOF ;
+e : e &isTouching op='*' e # tight | e op='*' e # loose | ID # name ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function isTouching(view: TView): Boolean
+    return isAdjacent(view)
+----- input
+a *b* c
+----- output
+s
+└── loose
+    ├── name
+    │   └── ID "a"
+    ├── op: '*'
+    └── tight
+        ├── name
+        │   └── ID "b"
+        ├── op: '*'
+        └── name
+            └── ID "c"
+
+===== a predicate on a prefix operator
+----- grammar
+grammar T;
+s : e EOF ;
+e : &isFirst op='-' e # minus | e op='-' e # sub | ID # name ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function isFirst(view: TView): Boolean
+    return lookText(view, 0) = ""
+----- input
+- a - b
+----- output
+s
+└── sub
+    ├── minus
+    │   ├── op: '-'
+    │   └── name
+    │       └── ID "a"
+    ├── op: '-'
+    └── name
+        └── ID "b"
+----- input
+a - - b
+----- output
+input:1:5: error: unexpected '-'
+1 error
+s
+└── sub
+    ├── sub
+    │   ├── name
+    │   │   └── ID "a"
+    │   ├── op: '-'
+    │   └── minus
+    │       └── error
+    ├── op: '-'
+    └── name
+        └── ID "b"
+
+===== the state starts again for the second parse
+----- grammar
+grammar T;
+options { state = Number; }
+s : @count ('$' a | '@' b) &isOnce '!' ;
+a : e ID ;
+b : e INT ID ;
+e : INT | ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+type
+    export Number = record
+        export i: Integer
+
+export function initialState(): Number
+    return Number(i: 0)
+
+export procedure count(view: TView, n: TNode, var state: Number)
+    inc(var state.i)
+
+export function isOnce(view: TView, state: Number): Boolean
+    return state.i = 1
+----- input
+$ 34 abc !
+----- output
+s
+├── '$'
+├── a
+│   ├── e
+│   │   └── INT "34"
+│   └── ID "abc"
+└── '!'
+----- input
+@ 34 abc !
+----- output
+s
+├── '@'
+├── b
+│   ├── e
+│   ├── INT "34"
+│   └── ID "abc"
+└── '!'
+----- input
+$ abc
+----- output
+input:1:6: error: expected '!' but found end of input
+1 error
+s
+├── '$'
+├── a
+│   ├── e
+│   └── ID "abc"
+└── error
+
+===== hidden tokens
+----- grammar
+grammar T;
+s : item* ;
+item : &isDocumented ID # documented | ID # bare ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+C : '/*' .*? '*/' -> channel(HIDDEN) ;
+----- hooks
+export function isDocumented(view: TView): Boolean
+    return length(hiddenBefore(view)) > 0
+----- input
+a /*x*/ b c
+----- output
+s
+├── bare
+│   └── ID "a"
+├── documented
+│   └── ID "b"
+└── bare
+    └── ID "c"
+
+===== modes
+----- grammar
+grammar T;
+modes {
+  DEFAULT : on '"' -> push String;
+  String  : rules TEXT; on '"' -> pop; on '${' -> push Expr;
+  Expr    : rules DEFAULT; on '{' -> push Expr; on '}' -> pop;
+}
+s : e* EOF ;
+e : string | ID | '{' e* '}' ;
+string : '"' (TEXT | '${' e* '}')* '"' ;
+TEXT : ~["$]+ | '$' ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- input
+a "b $ {c} ${d "${e}" {f}}" g
+----- output
+s
+├── e
+│   └── ID "a"
+├── e
+│   └── string
+│       ├── '"'
+│       ├── TEXT "b "
+│       ├── TEXT "$"
+│       ├── TEXT " {c} "
+│       ├── '${'
+│       ├── e
+│       │   └── ID "d"
+│       ├── e
+│       │   └── string
+│       │       ├── '"'
+│       │       ├── '${'
+│       │       ├── e
+│       │       │   └── ID "e"
+│       │       ├── '}'
+│       │       └── '"'
+│       ├── e
+│       │   ├── '{'
+│       │   ├── e
+│       │   │   └── ID "f"
+│       │   └── '}'
+│       ├── '}'
+│       └── '"'
+└── e
+    └── ID "g"
+----- input
+"a ${ b
+----- output
+input:1:8: error: expected '{', '}', '"' or ID but found end of input
+1 error
+s
+└── e
+    └── string
+        ├── '"'
+        ├── TEXT "a "
+        ├── '${'
+        ├── e
+        │   └── ID "b"
+        └── error
+----- input
+} a "}"
+----- output
+input:1:1: error: expected '{', '"', ID or end of input but found '}'
+1 error
+s
+├── error
+│   └── '}'
+├── e
+│   └── ID "a"
+└── e
+    └── string
+        ├── '"'
+        ├── TEXT "}"
+        └── '"'
+
+===== modes with indentation
+----- grammar
+grammar T;
+indentation { indent = INDENT; dedent = DEDENT; newline = NEWLINE; brackets = '(' ')', '${' '}'; }
+tokens { INDENT, DEDENT }
+modes {
+  DEFAULT : on '`' -> push Text;
+  Text : rules TEXT; on '`' -> pop; on '${' -> push Expr;
+  Expr : rules DEFAULT; on '}' -> pop;
+}
+s : line* EOF ;
+line : x+ (NEWLINE | ':' NEWLINE INDENT line+ DEDENT) ;
+x : ID | '(' x ')' | '`' (TEXT | '${' x '}')* '`' ;
+TEXT : ~[`$]+ ;
+ID : [a-z]+ ;
+NEWLINE : '\n' ;
+WS : ' '+ -> skip ;
+----- input
+a:
+  b `t
+ x ${
+c
+}`
+  d
+e
+
+----- output
+s
+├── line
+│   ├── x
+│   │   └── ID "a"
+│   ├── ':'
+│   ├── NEWLINE "\n"
+│   ├── INDENT
+│   ├── line
+│   │   ├── x
+│   │   │   └── ID "b"
+│   │   ├── x
+│   │   │   ├── '`'
+│   │   │   ├── TEXT "t\n x "
+│   │   │   ├── '${'
+│   │   │   ├── x
+│   │   │   │   └── ID "c"
+│   │   │   ├── '}'
+│   │   │   └── '`'
+│   │   └── NEWLINE "\n"
+│   ├── line
+│   │   ├── x
+│   │   │   └── ID "d"
+│   │   └── NEWLINE "\n"
+│   └── DEDENT
+└── line
+    ├── x
+    │   └── ID "e"
+    └── NEWLINE "\n"
+
+===== a mode on a hidden and a retyped token
+----- grammar
+grammar T;
+modes {
+  DEFAULT : on OPEN -> push C; on RAW -> push R;
+  C : rules BODY CLOSE; on OPEN -> push C; on CLOSE -> pop;
+  R : rules REST; on REST -> pop;
+}
+s : (ID | T)* ;
+OPEN : '(*' -> channel(HIDDEN) ;
+CLOSE : '*)' -> channel(HIDDEN) ;
+BODY : . -> channel(HIDDEN) ;
+RAW : 'raw' -> type(T) ;
+REST : ~[\n]+ '\n' -> type(T) ;
+T : '%' ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- input
+a (* b (* c *) d *) e raw % x (* 
+f
+----- output
+s
+├── ID "a"
+├── ID "e"
+├── T "raw"
+├── T " % x (* \n"
+└── ID "f"
+
+===== lexer predicate and state
+----- grammar
+grammar T;
+options { lexerState = Count; }
+s : (ID | WORD | T)* EOF ;
+WORD : &isThird [a-z]+ | '#' ;
+ID : [a-z]+ @count ;
+T : '!' @restart ;
+WS : ' ' -> skip ;
+----- hooks
+type
+    export Count = record
+        n: Integer
+
+export function initialLexerState(): Count
+    return Count(n: 0)
+
+export function isThird(lexer: Lexer, state: Count): Boolean
+    return state.n >= 2
+
+export procedure count(var lexer: Lexer, var state: Count)
+    inc(var state.n)
+
+export procedure restart(var lexer: Lexer, var state: Count)
+    state.n := 0
+----- input
+a b c d ! e f g #
+----- output
+s
+├── ID "a"
+├── ID "b"
+├── WORD "c"
+├── WORD "d"
+├── T "!"
+├── ID "e"
+├── ID "f"
+├── WORD "g"
+└── WORD "#"
+
+===== a lexer hook that refuses
+----- grammar
+grammar T;
+s : (ID | KEY)* ;
+KEY : 'if' @onlyFirst ;
+ID : [a-z]+ ;
+WS : ' ' -> skip ;
+----- hooks
+export procedure onlyFirst(var lexer: Lexer)
+    if lexer.start > 0 then
+        setStop(var lexer, lexer.start)
+----- input
+if a
+----- output
+s
+├── KEY "if"
+└── ID "a"
+----- input
+a if b
+----- output
+input:1:3: error: unexpected character 'i'
+1 error
+s
+├── ID "a"
+├── ID "f"
+└── ID "b"
+
+===== mode problems
+----- grammar
+grammar T;
+modes {
+  DEFAULT : on ID -> pop; on ID -> push B;
+  A : rules X '!' F DEFAULT; on DEFAULT -> pop; on INT -> push ID; keep ID;
+  A : on INT -> push; rules INT -> pop; on INT;
+  B : on INT -> jump A; on INT -> pop B;
+}
+s : ID ;
+fragment F : 'f' ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- input
+a
+----- output
+T.ldb:4:68: error: expected 'rules' or 'on' but found 'keep'
+T.ldb:5:17: error: 'push' needs a mode, as in 'push String'
+T.ldb:5:36: error: 'rules' takes no '->'; use 'on'
+T.ldb:5:41: error: 'on' needs '-> push MODE' or '-> pop'
+T.ldb:6:17: error: expected 'push' or 'pop' but found 'jump'
+T.ldb:6:35: error: 'pop' takes no mode; it goes back to the one before
+6 errors
+
+===== mode problems that need a sound syntax
+----- grammar
+grammar T;
+modes {
+  DEFAULT : on ID -> pop; on ID -> push B;
+  A : rules X '!' F DEFAULT; on DEFAULT -> pop; on INT -> push ID;
+  A : on INT -> pop;
+}
+s : ID ;
+fragment F : 'f' ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- input
+a
+----- output
+T.ldb:3:13: error: 'pop' in mode 'DEFAULT', which has no mode to go back to
+T.ldb:3:27: error: undefined mode 'B'
+T.ldb:3:30: error: mode 'DEFAULT' has two 'on's for ID
+T.ldb:4:13: error: undefined lexer rule 'X'
+T.ldb:4:15: error: literal '!' is not used in any parser rule
+T.ldb:4:19: error: fragment 'F' makes no token, so it can't be in a mode
+T.ldb:4:33: error: 'on' takes tokens, and 'DEFAULT' is a mode
+T.ldb:4:49: error: undefined mode 'ID'
+T.ldb:5:3: error: duplicate mode 'A'
+T.ldb:8:1: warning: fragment 'F' is never used
+9 errors
+
+===== a mode that is never entered
+----- grammar
+grammar T;
+modes {
+  DEFAULT : on ID -> push A;
+  A : rules DEFAULT; on INT -> pop;
+  B : rules INT;
+}
+s : ID ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- input
+a
+----- output
+T.ldb:5:3: warning: mode 'B' is never entered
+s
+└── ID "a"
+
+===== hook problems in lexer rules
+----- grammar
+grammar T;
+s : A | B ;
+A : 'a' &p 'b' | ('c' @h)+ ;
+B : 'b' F @h 'c' ;
+fragment F : &p 'f' ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- input
+a
+----- output
+T.ldb:3:9: error: a predicate in a lexer rule must be at the start of an alternative
+T.ldb:3:23: error: an action in a lexer rule must be the last element of an alternative
+T.ldb:4:11: error: an action in a lexer rule must be the last element of an alternative
+T.ldb:5:14: error: hooks are not allowed in fragment rules
+4 errors
+
+===== hook names
+----- grammar
+grammar T;
+options { state = number; hooks = t; }
+s : &IsX ID &is_x @p &p ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- input
+a
+----- output
+T.ldb:2:11: error: option 'state' must name a type in the hooks unit
+T.ldb:2:27: error: option 'hooks' must name a unit
+T.ldb:3:5: error: the name of hook 'IsX' must be written as a routine's, as in 'isTypeName'
+T.ldb:3:13: error: the name of hook 'is_x' must be written as a routine's, as in 'isTypeName'
+T.ldb:3:19: error: hook 'p' is used as a predicate and as an action
+5 errors
+
+===== missing hooks
+----- grammar
+grammar T;
+options { state = Number; }
+s : @run &isX ID T ;
+T : &isT 't' @stop ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+type
+    export Number = record
+        export i: Integer
+
+export function initialState(): Number
+    return Number(i: 0)
+----- input
+a
+----- output
+T.ldb:4:5: error: THooks.pst needs `export function isT(lexer: Lexer): Boolean`
+T.ldb:4:14: error: THooks.pst needs `export procedure stop(var lexer: Lexer)`
+T.ldb:3:10: error: THooks.pst needs `export function isX(view: TView, state: Number): Boolean`
+T.ldb:3:5: error: THooks.pst needs `export procedure run(view: TView, n: TNode, var state: Number)`
+
+===== a mistyped hook
+----- grammar
+grammar T;
+s : &isX ID ;
+ID : [a-z]+ ;
+INT : [0-9]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function isX(view: TView): Integer
+    return 1
+----- input
+a
+----- output
+lindeboom: the parser with the hooks doesn't compile:
+TParser.pst:81:20: error E0300: expected Boolean, found Integer
+T.ldb:2:5 needs `function isX(view: TView): Boolean` in `THooks`.

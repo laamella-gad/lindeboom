@@ -1,0 +1,38 @@
+unit MiniSqlHooks
+
+{ The hooks of minisql.ldb. Both get the lexer with the start of a token matched, and move
+  its end. Without an end, nothing is matched, so that the start is an error. }
+
+uses LindeboomLexer from "../../runtime"
+
+{ To the end of the next `$tag$` that is the same as the one matched. }
+export procedure toSameTag(var lexer: Lexer)
+    let size := lexer.stop - lexer.start
+    for at := lexer.stop to length(lexer.source) - size do
+        var i := 0
+        while i < size and lexer.source[at + i] = lexer.source[lexer.start + i] do
+            inc(var i)
+        if i = size then
+            setStop(var lexer, at + size)
+            return
+    setStop(var lexer, lexer.start)
+
+{ To the `*/` that belongs to the `/*` matched. }
+export procedure toCommentEnd(var lexer: Lexer)
+    var depth := 1
+    var at := lexer.stop
+    while at < length(lexer.source) do
+        let first := Char(byteAt(lexer, at))
+        let second := Char(byteAt(lexer, at + 1))
+        if first = '/' and second = '*' then
+            inc(var depth)
+            at := at + 2
+        else if first = '*' and second = '/' then
+            dec(var depth)
+            at := at + 2
+            if depth = 0 then
+                setStop(var lexer, at)
+                return
+        else
+            inc(var at)
+    setStop(var lexer, lexer.start)

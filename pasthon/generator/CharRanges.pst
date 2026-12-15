@@ -1,0 +1,106 @@
+unit CharRanges
+
+{ Sets of characters, as sorted ranges of code points that don't touch, and their UTF-8
+  encoding as ranges of bytes. }
+
+uses GrammarModel
+
+const
+    MaxCode = $10FFFF
+    { Surrogates have no UTF-8 encoding. }
+    FirstSurrogate = $D800
+    LastSurrogate = $DFFF
+
+function codeRange(low, high: Integer): CodeRange
+    return CodeRange(low: low, high: high)
+
+{ `ranges` in order, with those that overlap or touch joined. }
+export function normalized(ranges: List[CodeRange]): List[CodeRange]
+    sort(var ranges, key: r => r.low)
+    var result: List[CodeRange] := []
+    for r in ranges do
+        let last := length(result) - 1
+        if last >= 0 and r.low <= result[last].high + 1 then
+            result[last].high := max(result[last].high, r.high)
+        else
+            add(var result, r)
+    return result
+
+function withoutSurrogates(ranges: List[CodeRange]): List[CodeRange]
+    var result: List[CodeRange] := []
+    for r in ranges do
+        if r.high < FirstSurrogate or r.low > LastSurrogate then
+            add(var result, r)
+        else
+            if r.low < FirstSurrogate then
+                add(var result, codeRange(r.low, FirstSurrogate - 1))
+            if r.high > LastSurrogate then
+                add(var result, codeRange(LastSurrogate + 1, r.high))
+    return result
+
+{ The characters not in `ranges`, which are normalized. }
+export function complement(ranges: List[CodeRange]): List[CodeRange]
+    var result: List[CodeRange] := []
+    var low := 0
+    for r in ranges do
+        if r.low > low then
+            add(var result, codeRange(low, r.low - 1))
+        low := r.high + 1
+    if low <= MaxCode then
+        add(var result, codeRange(low, MaxCode))
+    return withoutSurrogates(result)
+
+function encoded(code: Integer): List[Integer]
+    if code < $80 then
+        return [code]
+    let last := $80 or (code and $3F)
+    let third := $80 or ((code shr 6) and $3F)
+    if code < $800 then
+        return [$C0 or (code shr 6), last]
+    if code < $10000 then
+        return [$E0 or (code shr 12), third, last]
+    return [$F0 or (code shr 18), $80 or ((code shr 12) and $3F), third, last]
+
+{ Splits a range where the encoded length changes, then where a range of continuation
+  bytes doesn't cover all of them; what is left is a plain sequence of byte ranges. }
+procedure splitRange(low, high: Integer, var result: List[List[CodeRange]])
+    for bound in [$7F, $7FF, $FFFF] do
+        if low <= bound and high > bound then
+            splitRange(low, bound, var result)
+            splitRange(bound + 1, high, var result)
+            return
+    for i := 1 to 3 do
+        let mask := (1 shl (6 * i)) - 1
+        if high > $7F and (low and not mask) <> (high and not mask) then
+            if (low and mask) <> 0 then
+                splitRange(low, low or mask, var result)
+                splitRange((low or mask) + 1, high, var result)
+                return
+            if (high and mask) <> mask then
+                splitRange(low, (high and not mask) - 1, var result)
+                splitRange(high and not mask, high, var result)
+                return
+    let a := encoded(low)
+    let b := encoded(high)
+    add(var result, for i := 0 to length(a) - 1 do codeRange(a[i], b[i]))
+
+{ Sequences of byte ranges that together match exactly the UTF-8 of the characters in
+  `ranges`. }
+export function utf8Sequences(ranges: List[CodeRange]): List[List[CodeRange]]
+    var result: List[List[CodeRange]] := []
+    for r in withoutSurrogates(ranges) do
+        splitRange(r.low, r.high, var result)
+    return result
+
+test "sets of characters"
+    let digits := codeRange($30, $39)
+    assert normalized([codeRange($35, $39), codeRange($30, $34)]) = [digits]
+    assert complement([codeRange(0, $D7FF)]) = [codeRange($E000, MaxCode)]
+
+test "byte ranges"
+    assert utf8Sequences([codeRange($30, $39)]) = [[codeRange($30, $39)]]
+    assert utf8Sequences([codeRange($E9, $E9)]) = [[codeRange($C3, $C3), codeRange($A9, $A9)]]
+    let all := utf8Sequences(complement([]))
+    assert all[0] = [codeRange(0, $7F)]
+    assert all[1] = [codeRange($C2, $DF), codeRange($80, $BF)]
+    assert length(all) = 9

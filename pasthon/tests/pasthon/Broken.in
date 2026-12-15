@@ -1,0 +1,17 @@
+program Broken
+
+uses IO
+
+function half(x: Integer
+    return x div 2
+
+let a := [1, 2
+let b := 3
+var c
+writeln("value: {a")
+if a < b < c then
+    pass
+{ end while }
+d = 1
+let n := 12abc
+{ never closed

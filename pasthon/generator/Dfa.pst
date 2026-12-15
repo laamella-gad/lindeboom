@@ -1,0 +1,251 @@
+unit Dfa
+
+{ Turns an NFA into the smallest DFA.
+
+  A state is an ordered list of threads of the NFA, the highest priority first. A thread
+  remembers whether it went through a non-greedy choice. As in ANTLR, once a thread of a
+  token has accepted, the lower ones of that token that went through a non-greedy choice
+  are dropped: `'/*' .*? '*/'` stops at the first `*/`. Between tokens the longest match
+  wins, then the lowest priority group. }
+
+uses LindeboomLexer from "../runtime", Nfa
+
+type
+    { A state of the NFA, times two, plus one if the thread is non-greedy. }
+    Thread = Integer
+
+    export LexerDfa = record
+        { The class of each of the 256 bytes; bytes of one class always do the same. }
+        export classes: List[Integer]
+        export classCount: Integer
+        { At `state * classCount + class` the next state, or -1. }
+        export next: List[Integer]
+        { For each state a place in the NFA's `accepts`, or -1. }
+        export accepts: List[Integer]
+        { Those of the NFA, with their `starts` as states here. }
+        export modes: List[LexerMode]
+        { The groups that win somewhere. }
+        export matched: Set[Integer]
+        { For a group that lost somewhere, one that won there. }
+        export shadowedBy: Map[Integer, Integer]
+
+    { Finds the threads reachable without input. }
+    Walker = record
+        nfa: LexerNfa
+        { The states that do more than lead on: they read a byte or accept. }
+        isKept: List[Boolean]
+        { For each thread the last round that came by. }
+        seenAt: List[Integer]
+        round: Integer
+        threads: List[Thread]
+
+function threadTo(nfa: LexerNfa, target: Integer, isNonGreedy: Boolean): Thread
+    return 2 * target + (if isNonGreedy or nfa.states[target].isNonGreedy then 1 else 0)
+
+{ The class of each byte, numbered from low to high. }
+function byteClasses(nfa: LexerNfa): List[Integer]
+    var startsClass := for i := 0 to 256 do false
+    for s in nfa.states do
+        for e in s.edges do
+            if e.low >= 0 then
+                startsClass[e.low] := true
+                startsClass[e.high + 1] := true
+    var classes: List[Integer] := []
+    var class := 0
+    for b := 0 to 255 do
+        if b > 0 and startsClass[b] then
+            inc(var class)
+        add(var classes, class)
+    return classes
+
+function walker(nfa: LexerNfa): Walker
+    return Walker(
+        nfa: nfa,
+        isKept: for s in nfa.states do s.accept >= 0 or any(iter(s.edges), e => e.low >= 0),
+        seenAt: for i := 0 to 2 * length(nfa.states) - 1 do 0,
+        round: 0,
+        threads: [],
+    )
+
+procedure visit(var w: Walker, t: Thread)
+    if w.seenAt[t] = w.round then
+        return
+    w.seenAt[t] := w.round
+    let state := t div 2
+    if w.isKept[state] then
+        add(var w.threads, t)
+    for i := 0 to length(w.nfa.states[state].edges) - 1 do
+        let e := w.nfa.states[state].edges[i]
+        if e.low < 0 then
+            visit(var w, threadTo(w.nfa, e.target, isNonGreedy: t mod 2 = 1))
+
+{ The threads reachable from `seeds` without input, in order of priority. }
+function closure(var w: Walker, seeds: List[Thread]): List[Thread]
+    inc(var w.round)
+    w.threads := []
+    for t in seeds do
+        visit(var w, t)
+    if not any(iter(w.threads), t => t mod 2 = 1) then
+        return w.threads
+    var accepted: Set[Integer] := []
+    var result: List[Thread] := []
+    for t in w.threads do
+        let s := w.nfa.states[t div 2]
+        if t mod 2 = 0 or not (s.group in accepted) then
+            add(var result, t)
+            if s.accept >= 0 then
+                add(var accepted, s.group)
+    return result
+
+{ What the threads of one state accept, noting which groups win and lose. }
+function acceptOf(nfa: LexerNfa, threads: List[Thread], var dfa: LexerDfa): Integer
+    var winner := -1
+    for t in threads do
+        let accept := nfa.states[t div 2].accept
+        if accept >= 0 then
+            let group := nfa.accepts[accept].group
+            if winner < 0 then
+                winner := accept
+                add(var dfa.matched, group)
+            else if group <> nfa.accepts[winner].group and not (group in dfa.shadowedBy) then
+                dfa.shadowedBy[group] := nfa.accepts[winner].group
+    return winner
+
+function subsets(nfa: LexerNfa): LexerDfa
+    let classes := byteClasses(nfa)
+    var dfa := LexerDfa(
+        classes: classes,
+        classCount: classes[255] + 1,
+        next: [],
+        accepts: [],
+        modes: nfa.modes,
+        matched: [],
+        shadowedBy: [:],
+    )
+    var w := walker(nfa)
+    var numbers: Map[List[Thread], Integer] := [:]
+    var states: List[List[Thread]] := []
+    for m := 0 to length(nfa.modes) - 1 do
+        for k := 0 to length(nfa.modes[m].starts) - 1 do
+            let start := closure(var w, [2 * nfa.modes[m].starts[k]])
+            let number := numberOf(var numbers, start)
+            if number = length(states) then
+                add(var states, start)
+            dfa.modes[m].starts[k] := number
+    { the state that the closure of each list of threads is, as many lists come back }
+    var targets: Map[List[Thread], Integer] := [[]: -1]
+    let none: List[Thread] := []
+    var i := 0
+    while i < length(states) do
+        let threads := states[i]
+        add(var dfa.accepts, acceptOf(nfa, threads, var dfa))
+        var seeds := for c := 1 to dfa.classCount do none
+        for t in threads do
+            for e in nfa.states[t div 2].edges do
+                if e.low >= 0 then
+                    let thread := threadTo(nfa, e.target, isNonGreedy: t mod 2 = 1)
+                    for c := dfa.classes[e.low] to dfa.classes[e.high] do
+                        add(var seeds[c], thread)
+        for c := 0 to dfa.classCount - 1 do
+            var target := getOr(targets, seeds[c], default: -2)
+            if target = -2 then
+                let next := closure(var w, seeds[c])
+                target := getOr(numbers, next, default: length(states))
+                if target = length(states) then
+                    numbers[next] := target
+                    add(var states, next)
+                targets[seeds[c]] := target
+            add(var dfa.next, target)
+        inc(var i)
+    return dfa
+
+{ Removes the transitions to states from which nothing can be accepted. }
+procedure dropDeadEnds(var dfa: LexerDfa)
+    let count := length(dfa.accepts)
+    let none: List[Integer] := []
+    var before := for i := 1 to count do none
+    for i := 0 to length(dfa.next) - 1 do
+        if dfa.next[i] >= 0 then
+            add(var before[dfa.next[i]], i div dfa.classCount)
+    var isLive := for a in dfa.accepts do a >= 0
+    var todo := for s := 0 to count - 1 do if isLive[s] then s else continue
+    while length(todo) > 0 do
+        let s := todo[length(todo) - 1]
+        removeLast(var todo)
+        for p in before[s] do
+            if not isLive[p] then
+                isLive[p] := true
+                add(var todo, p)
+    for i := 0 to length(dfa.next) - 1 do
+        if dfa.next[i] >= 0 and not isLive[dfa.next[i]] then
+            dfa.next[i] := -1
+
+{ The number of `key` in `numbers`, the next one if it is new. }
+function numberOf[K: Hashable](var numbers: Map[K, Integer], key: K): Integer
+    let n := getOr(numbers, key, default: length(numbers))
+    if n = length(numbers) then
+        numbers[key] := n
+    return n
+
+{ Moore's partition refinement: the block of each state, where states of one block can't
+  be told apart. }
+function blocksOf(nfa: LexerNfa, dfa: LexerDfa): List[Integer]
+    var initial: Map[Accept, Integer] := [:]
+    let none := Accept(kind: -1, action: TokenAction.Emit, group: 0, change: 0, hook: -1)
+    var blocks: List[Integer] := []
+    for a in dfa.accepts do
+        var behaviour := if a < 0 then none else nfa.accepts[a]
+        behaviour.group := 0
+        add(var blocks, numberOf(var initial, behaviour))
+    var count := 0
+    var newCount := length(initial)
+    while newCount > count do
+        count := newCount
+        var signatures: Map[List[Integer], Integer] := [:]
+        var refined: List[Integer] := []
+        for s := 0 to length(blocks) - 1 do
+            var signature := [blocks[s]]
+            for c := 0 to dfa.classCount - 1 do
+                let t := dfa.next[s * dfa.classCount + c]
+                add(var signature, if t >= 0 then blocks[t] else -1)
+            add(var refined, numberOf(var signatures, signature))
+        blocks := refined
+        newCount := length(signatures)
+    return blocks
+
+{ `dfa` with one state per block, numbered breadth-first from the start states. }
+function minimized(nfa: LexerNfa, dfa: LexerDfa): LexerDfa
+    let blocks := blocksOf(nfa, dfa)
+    var number: Map[Integer, Integer] := [:]
+    var samples: List[Integer] := []  { a state of each block that has a number }
+    for m := 0 to length(dfa.modes) - 1 do
+        for k := 0 to length(dfa.modes[m].starts) - 1 do
+            let start := dfa.modes[m].starts[k]
+            let n := numberOf(var number, blocks[start])
+            if n = length(samples) then
+                add(var samples, start)
+            dfa.modes[m].starts[k] := n
+    var next: List[Integer] := []
+    var accepts: List[Integer] := []
+    var i := 0
+    while i < length(samples) do
+        let s := samples[i]
+        add(var accepts, dfa.accepts[s])
+        for c := 0 to dfa.classCount - 1 do
+            let t := dfa.next[s * dfa.classCount + c]
+            if t < 0 then
+                add(var next, -1)
+            else
+                let n := numberOf(var number, blocks[t])
+                if n = length(samples) then
+                    add(var samples, t)
+                add(var next, n)
+        inc(var i)
+    dfa.next := next
+    dfa.accepts := accepts
+    return dfa
+
+export function lexerDfa(nfa: LexerNfa): LexerDfa
+    var dfa := subsets(nfa)
+    dropDeadEnds(var dfa)
+    return minimized(nfa, dfa)

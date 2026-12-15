@@ -1,0 +1,828 @@
+unit Analysis
+
+{ What the parser generator and the interpreter need to know about a grammar: what can
+  match the empty input, FIRST and FOLLOW sets, left recursion, the network for
+  prediction, and the names of node kinds and labels.
+
+  Every rule can be a start rule, so every rule can be followed by the end of the input.
+
+  A rule with an alternative that starts with the rule itself is an expression rule, parsed
+  by precedence climbing as in ANTLR 4: its primary and prefix alternatives start an
+  expression, its binary and suffix alternatives extend it. Alternative k of n has
+  precedence n - k, so earlier ones bind tighter.
+
+  Parser rules are numbered from 0 here, without the lexer rules between them. Tables by
+  expression are lists by its `id`. }
+
+uses (
+    GrammarModel, Hooks, Identifiers, LindeboomDiagnostics from "../runtime",
+    LindeboomParser from "../runtime", LindeboomPrediction from "../runtime",
+    LindeboomSets from "../runtime", Vocabulary
+)
+
+type
+    { `'(' e ')'`, `'-' e`, `e '+' e`, `e '(' arguments ')'`. }
+    export Shape = (Primary, Prefix, Binary, Suffix)
+
+    { What the accessor of a label gives: the son, the son if there is one, or all. }
+    export LabelUse = (Always, Sometimes, Several)
+
+    export GrammarAnalysis = record
+        export g: Grammar
+        export v: TokenVocabulary
+        { Those of the parser rules. }
+        export hooks: HookList
+        { The parser rules. }
+        export rules: List[Rule]
+        export ruleNumbers: Map[String, Integer]
+        { `IfStmt` for `ifStmt`. }
+        export ruleNames: List[String]
+
+        { By expression. `grammarFollow` is FOLLOW without the end of the input that can
+          follow a start rule, for messages. }
+        export canBeEmpty: List[Boolean]
+        export first: List[KindSet]
+        export follow: List[KindSet]
+        export grammarFollow: List[KindSet]
+
+        export ruleCanBeEmpty: List[Boolean]
+        export ruleFirst: List[KindSet]
+        export ruleFollow: List[KindSet]
+
+        { The tokens the parser can see, without the end of the input. }
+        visible: KindSet
+
+        { Node kinds; the first two are tokens and error nodes. }
+        export kinds: List[String]
+        export kindMembers: List[String]
+        { By rule and alternative. }
+        export alternativeKinds: List[List[Integer]]
+
+        { Element labels; the first is "". }
+        export labels: List[String]
+        export labelMembers: List[String]
+        export accessors: List[String]
+        export labelUses: List[LabelUse]
+        export labelNumbers: Map[String, Integer]
+
+        export isExpressionRule: List[Boolean]
+        { By expression rule and alternative. }
+        export shapes: List[List[Shape]]
+        { By expression: the precedence of an operand that is the rule itself, else 0. }
+        export operandLevel: List[Integer]
+
+        export states: List[List[AtnEdge]]
+        export decisions: List[AtnDecision]
+        export ranges: List[AtnRule]
+        { By expression: its decision, and for a rule's name where the call goes on; -1 for
+          the others. }
+        export decisionOf: List[Integer]
+        export returnState: List[Integer]
+        { By rule: the decision between its alternatives, and of its operator loop, or -1. }
+        export ruleDecision: List[Integer]
+        export loopDecision: List[Integer]
+
+    { How many sons of one node a label names, where 2 is "more than one". }
+    LabelCount = record
+        least: Integer
+        most: Integer
+
+    LabelCounts = Map[String, LabelCount]
+
+const
+    { The names of the fields of a node and of the routines for any node. }
+    ReservedLabels = [
+        "kind",
+        "edge",
+        "token",
+        "sons",
+        "text",
+        "pos",
+        "treeText",
+        "isToken",
+    ]
+
+{ ----------------------------------------------------------------------- tokens }
+
+{ Every kind but the end of the input and those that are always skipped or hidden. }
+function visibleTokens(g: Grammar, v: TokenVocabulary): KindSet
+    var kinds := kindSet()
+    for kind := 0 to length(v.tokens) - 1 do
+        let t := v.tokens[kind]
+        case t.source of
+            InParserRule, Declared: add(var kinds, kind)
+            LexerRule:
+                for a in g.rules[t.rule].alternatives do
+                    var made := kind
+                    for command in a.commands do
+                        if command.kind = LexerCommandKind.TokenType then
+                            made := v.byName[command.argument]
+                    if all(iter(a.commands), c => c.kind = LexerCommandKind.TokenType) then
+                        add(var kinds, made)
+            EndOfInput: pass
+    return kinds
+
+{ The kind of a literal or the name of a token. }
+export function tokenKind(a: GrammarAnalysis, e: Expr): Integer
+    return case e.body of
+        Literal(text): a.v.byLiteral[text]
+        TokenRef(name): if name = "EOF" then 0 else a.v.byName[name]
+        else: -1
+
+function isSingleToken(e: Expr): Boolean
+    return case e.body of
+        Literal(_): true
+        TokenRef(_): true
+        Sequence(items): length(items) = 1 and items[0].label = "" and isSingleToken(items[0])
+        else: false
+
+{ Whether `e` matches one token out of a set: `.`, `~x` or `(A | B)`. }
+export function isTokenSet(e: Expr): Boolean
+    return case e.body of
+        Wildcard: true
+        Negation(_): true
+        Choice(items): all(iter(items), x => x.label = "" and isSingleToken(x))
+        else: false
+
+{ The tokens that a token or set of tokens matches. }
+export function tokensOf(a: GrammarAnalysis, e: Expr): KindSet
+    case e.body of
+        Wildcard:
+            return a.visible
+        Negation(inner):
+            return a.visible - tokensOf(a, inner)
+        Literal(_):
+            return kindSet([tokenKind(a, e)])
+        TokenRef(_):
+            return kindSet([tokenKind(a, e)])
+        else:
+            var kinds := kindSet()
+            for x in parts(e) do
+                include(var kinds, other: tokensOf(a, x))
+            return kinds
+
+{ ----------------------------------------------------------------------- empty and FIRST }
+
+{ Works out whether `e` and everything in it can match the empty input. }
+function findEmpty(var a: GrammarAnalysis, e: Expr): Boolean
+    let inner := for x in parts(e) do findEmpty(var a, x)
+    let result := case e.body of
+        Sequence(_): all(iter(inner), x => x)
+        Choice(_): any(iter(inner), x => x)
+        Optional(_): true
+        Predicate(_): true
+        Action(_): true
+        Loop(x): not x.once or inner[0]
+        RuleRef(name): a.ruleCanBeEmpty[a.ruleNumbers[name]]
+        else: false
+    a.canBeEmpty[e.id] := result
+    return result
+
+{ Works out FIRST of `e` and everything in it. }
+function findFirst(var a: GrammarAnalysis, e: Expr): KindSet
+    var result := kindSet()
+    if isTokenSet(e) then
+        result := tokensOf(a, e)
+    else
+        case e.body of
+            Sequence(items):
+                var isOpen := true
+                for x in items do
+                    let first := findFirst(var a, x)
+                    if isOpen then
+                        include(var result, other: first)
+                    isOpen := isOpen and a.canBeEmpty[x.id]
+            RuleRef(name):
+                result := a.ruleFirst[a.ruleNumbers[name]]
+            Literal(_):
+                result := tokensOf(a, e)
+            TokenRef(_):
+                result := tokensOf(a, e)
+            else:
+                for x in parts(e) do
+                    include(var result, other: findFirst(var a, x))
+    a.first[e.id] := result
+    return result
+
+procedure findFirstSets(var a: GrammarAnalysis)
+    var changed := true
+    while changed do
+        changed := false
+        for i := 0 to length(a.rules) - 1 do
+            var isEmpty := false
+            for alternative in a.rules[i].alternatives do
+                if findEmpty(var a, alternative.body) then
+                    isEmpty := true
+            if isEmpty <> a.ruleCanBeEmpty[i] then
+                a.ruleCanBeEmpty[i] := isEmpty
+                changed := true
+    changed := true
+    while changed do
+        changed := false
+        for i := 0 to length(a.rules) - 1 do
+            var first := kindSet()
+            for alternative in a.rules[i].alternatives do
+                include(var first, other: findFirst(var a, alternative.body))
+            if first <> a.ruleFirst[i] then
+                a.ruleFirst[i] := first
+                changed := true
+
+{ ----------------------------------------------------------------------- FOLLOW }
+
+type
+    { FOLLOW sets being worked out, by expression and by rule. }
+    FollowSets = record
+        sets: List[KindSet]
+        rules: List[KindSet]
+        changed: Boolean
+
+procedure findFollow(a: GrammarAnalysis, e: Expr, follow: KindSet, var f: FollowSets)
+    f.sets[e.id] := follow
+    if isTokenSet(e) then
+        return
+    case e.body of
+        Sequence(items):
+            for i := length(items) - 1 downto 0 do
+                let x := items[i]
+                findFollow(a, x, follow, var f)
+                follow := if a.canBeEmpty[x.id] then follow + a.first[x.id] else a.first[x.id]
+        Loop(x):
+            findFollow(a, x.inner, follow + a.first[x.inner.id], var f)
+        RuleRef(name):
+            let r := a.ruleNumbers[name]
+            if not isSubset(follow, f.rules[r]) then
+                include(var f.rules[r], other: follow)
+                f.changed := true
+        else:
+            for x in parts(e) do
+                findFollow(a, x, follow, var f)
+
+{ With `startRules`, every rule can be followed by the end of the input. }
+function followSets(a: GrammarAnalysis, startRules: Boolean): FollowSets
+    var f := FollowSets(
+        sets: a.first,
+        rules: for _ in a.rules do if startRules then kindSet([0]) else kindSet(),
+        changed: true,
+    )
+    while f.changed do
+        f.changed := false
+        for i := 0 to length(a.rules) - 1 do
+            for alternative in a.rules[i].alternatives do
+                findFollow(a, alternative.body, f.rules[i], var f)
+    return f
+
+{ The tokens that select `e` at a choice. }
+export function selectors(a: GrammarAnalysis, e: Expr): KindSet
+    return if a.canBeEmpty[e.id] then a.first[e.id] + a.follow[e.id] else a.first[e.id]
+
+{ The tokens to list when none of `alternatives` can start at the current token. }
+export function expectedTokens(a: GrammarAnalysis, alternatives: List[Expr]): KindSet
+    var kinds := kindSet()
+    for e in alternatives do
+        include(var kinds, other: a.first[e.id])
+        if a.canBeEmpty[e.id] then
+            include(var kinds, other: a.grammarFollow[e.id])
+    return kinds
+
+{ FIRST of any of `alternatives`. }
+export function firstOfAny(a: GrammarAnalysis, alternatives: List[Expr]): KindSet
+    var kinds := kindSet()
+    for e in alternatives do
+        include(var kinds, other: a.first[e.id])
+    return kinds
+
+{ Whether one token doesn't settle the choice between `alternatives`. }
+export function needsPrediction(a: GrammarAnalysis, alternatives: List[Expr]): Boolean
+    var seen := kindSet()
+    for e in alternatives do
+        let kinds := selectors(a, e)
+        if not isEmpty(seen * kinds) then
+            return true
+        include(var seen, other: kinds)
+    return false
+
+{ Whether the next token can both start and follow `inner` in `e`, its `?`, `*` or `+`. }
+export function isAmbiguous(a: GrammarAnalysis, e: Expr, inner: Expr): Boolean
+    return not isEmpty(a.first[inner.id] * a.follow[e.id])
+
+{ ----------------------------------------------------------------------- expression rules }
+
+function isSelf(e: Expr, rule: String): Boolean
+    return case e.body of
+        RuleRef(name): name = rule
+        else: false
+
+{ The precedence of alternative `k` of rule `r`. }
+function levelOf(a: GrammarAnalysis, r, k: Integer): Integer
+    return length(a.rules[r].alternatives) - k
+
+{ Whether alternative `k` of rule `r` extends an expression. }
+export function isOperator(a: GrammarAnalysis, r, k: Integer): Boolean
+    return a.isExpressionRule[r] and a.shapes[r][k] in [Shape.Binary, Shape.Suffix]
+
+{ The alternatives that can start rule `r`. }
+export function heads(a: GrammarAnalysis, r: Integer): List[Integer]
+    let count := length(a.rules[r].alternatives)
+    return for k := 0 to count - 1 do if isOperator(a, r, k) then continue else k
+
+{ The tokens that can extend an expression of rule `r`. }
+export function operatorTokens(a: GrammarAnalysis, r: Integer): KindSet
+    var kinds := kindSet()
+    let alternatives := a.rules[r].alternatives
+    for k := 0 to length(alternatives) - 1 do
+        if isOperator(a, r, k) then
+            for x in skip(iter(elements(alternatives[k])), 1) do
+                include(var kinds, other: a.first[x.id])
+                if not a.canBeEmpty[x.id] then
+                    break
+    return kinds
+
+procedure classifyRule(var a: GrammarAnalysis, i: Integer, var d: Diagnostics)
+    let r := a.rules[i]
+    var hasHead := false
+    for k := 0 to length(r.alternatives) - 1 do
+        let alternative := r.alternatives[k]
+        let items := elements(alternative)
+        var last := length(items) - 1
+        while last > 0 and isHook(items[last]) do
+            dec(var last)
+        let isLeading := last >= 0 and isSelf(items[0], r.name)
+        let isTrailing := last > 0 and isSelf(items[last], r.name)
+        add(
+            var a.shapes[i],
+            (
+                if isLeading
+                and isTrailing then Shape.Binary else if isLeading then Shape.Suffix else if isTrailing then Shape.Prefix else Shape.Primary
+            ),
+        )
+        if isTrailing then
+            { a left-associative operator's right operand binds tighter }
+            let step := if isLeading and not alternative.isRightAssoc then 1 else 0
+            a.operandLevel[items[last].id] := levelOf(a, i, k) + step
+        if isLeading and all(skip(iter(items), 1), x => a.canBeEmpty[x.id]) then
+            let problem := "can match empty input after the leading '{r.name}'"
+            let message := "rule '{r.name}': alternative {k + 1} {problem}"
+            error(var d, alternative.pos, message: message)
+        hasHead := hasHead or not isLeading
+    if not hasHead then
+        let message := "rule '{r.name}' needs an alternative that does not start with '{r.name}'"
+        error(var d, r.pos, message: message)
+    else if a.ruleCanBeEmpty[i] then
+        error(var d, r.pos, message: "left-recursive rule '{r.name}' can match empty input")
+
+procedure classify(var a: GrammarAnalysis, var d: Diagnostics)
+    for i := 0 to length(a.rules) - 1 do
+        let r := a.rules[i]
+        for alternative in r.alternatives do
+            let items := elements(alternative)
+            if length(items) > 0 and isSelf(items[0], r.name) then
+                a.isExpressionRule[i] := true
+        if a.isExpressionRule[i] then
+            classifyRule(var a, i, var d)
+
+{ ----------------------------------------------------------------------- left recursion }
+
+{ Adds the rules that `e` can call before it matches a token. }
+procedure addLeftCalls(a: GrammarAnalysis, e: Expr, var calls: List[Integer])
+    case e.body of
+        Sequence(items):
+            for x in items do
+                addLeftCalls(a, x, var calls)
+                if not a.canBeEmpty[x.id] then
+                    break
+        RuleRef(name):
+            add(var calls, a.ruleNumbers[name])
+        Negation(_): pass
+        else:
+            for x in parts(e) do
+                addLeftCalls(a, x, var calls)
+
+{ The shortest path of left calls from `start` back to itself, or []. }
+function leftCycle(calls: List[List[Integer]], start: Integer): List[Integer]
+    var caller := for _ in calls do -1
+    var queue := [start]
+    var i := 0
+    while i < length(queue) do
+        let r := queue[i]
+        inc(var i)
+        for c in calls[r] do
+            if c = start then
+                var path := [start]
+                var x := r
+                while x <> start do
+                    insert(var path, 0, x)
+                    x := caller[x]
+                insert(var path, 0, start)
+                return path
+            if caller[c] < 0 then
+                caller[c] := r
+                add(var queue, c)
+    return []
+
+{ Reports left recursion that isn't that of an expression rule. }
+procedure checkLeftRecursion(a: GrammarAnalysis, var d: Diagnostics)
+    var calls: List[List[Integer]] := []
+    for i := 0 to length(a.rules) - 1 do
+        var called: List[Integer] := []
+        for k in heads(a, i) do
+            addLeftCalls(a, a.rules[i].alternatives[k].body, var called)
+        add(var calls, called)
+    for i := 0 to length(a.rules) - 1 do
+        let cycle := leftCycle(calls, i)
+        if length(cycle) > 0 then
+            var path := ""
+            for r in cycle do
+                path := if path = "" then a.rules[r].name else "{path} -> {a.rules[r].name}"
+            let r := a.rules[i]
+            error(var d, r.pos, message: "rule '{r.name}' is left-recursive: {path}")
+
+{ ----------------------------------------------------------------------- the network }
+
+function newState(var a: GrammarAnalysis): Integer
+    add(var a.states, [])
+    return length(a.states) - 1
+
+procedure addEdge(var a: GrammarAnalysis, from: Integer, edge: AtnEdge)
+    add(var a.states[from], edge)
+
+procedure addEpsilon(var a: GrammarAnalysis, from, target: Integer, level: Integer := -1)
+    let edge := AtnEdge(
+        kind: AtnEdgeKind.Epsilon,
+        target: target,
+        precedence: level,
+        tokens: kindSet(),
+    )
+    addEdge(var a, from, edge)
+
+{ Adds a decision at `state`. The result is its number. }
+function addDecision(
+    var a: GrammarAnalysis,
+    state: Integer,
+    rule: Integer,
+    alternatives: List[Integer],
+    numbers: List[Integer] := [],
+    levels: List[Integer] := [],
+): Integer
+    let decision := AtnDecision(
+        state: state,
+        rule: rule,
+        alternatives: alternatives,
+        numbers: numbers,
+        levels: levels,
+    )
+    add(var a.decisions, decision)
+    return length(a.decisions) - 1
+
+{ Adds each of `bodies` between states of its own, from `from` to `target`, and the
+  decision between them. }
+function addChoice(
+    var a: GrammarAnalysis,
+    bodies: List[Expr],
+    from,
+    target: Integer,
+    rule: Integer,
+): Integer
+    var entries: List[Integer] := []
+    for body in bodies do
+        let entry := newState(var a)
+        let exit := newState(var a)
+        add(var entries, entry)
+        addEpsilon(var a, from, entry)
+        addExpr(var a, body, entry, exit, rule: rule)
+        addEpsilon(var a, exit, target)
+    return addDecision(var a, from, rule: rule, alternatives: entries)
+
+{ Adds `items` one after another. }
+procedure addSequence(
+    var a: GrammarAnalysis,
+    items: List[Expr],
+    from,
+    target: Integer,
+    rule: Integer,
+)
+    if length(items) = 0 then
+        addEpsilon(var a, from, target)
+    for i := 0 to length(items) - 1 do
+        let next := if i = length(items) - 1 then target else newState(var a)
+        addExpr(var a, items[i], from, next, rule: rule)
+        from := next
+
+{ Adds `e`, which is in rule `rule`, between two states. Calls of rules stay edges, so that
+  prediction carries its callers along. }
+procedure addExpr(var a: GrammarAnalysis, e: Expr, from, target: Integer, rule: Integer)
+    case e.body of
+        Sequence(items):
+            addSequence(var a, items, from, target, rule: rule)
+        Choice(items):
+            let decision := addChoice(var a, items, from, target, rule: rule)
+            a.decisionOf[e.id] := decision
+        Optional(x):
+            let entry := newState(var a)
+            addEpsilon(var a, from, entry)
+            addEpsilon(var a, from, target)
+            addExpr(var a, x.inner, entry, target, rule: rule)
+            let decision := addDecision(var a, from, rule: rule, alternatives: [entry, target])
+            a.decisionOf[e.id] := decision
+        Loop(x):
+            var repeatState := from
+            if x.once then
+                let first := newState(var a)
+                repeatState := newState(var a)
+                addEpsilon(var a, from, first)
+                addExpr(var a, x.inner, first, repeatState, rule: rule)
+            let entry := newState(var a)
+            addEpsilon(var a, repeatState, entry)
+            addEpsilon(var a, repeatState, target)
+            addExpr(var a, x.inner, entry, repeatState, rule: rule)
+            let decision := addDecision(
+                var a,
+                repeatState,
+                rule: rule,
+                alternatives: [entry, target],
+            )
+            a.decisionOf[e.id] := decision
+        RuleRef(name):
+            a.returnState[e.id] := target
+            let edge := AtnEdge(
+                kind: AtnEdgeKind.Call,
+                target: target,
+                rule: a.ruleNumbers[name],
+                precedence: a.operandLevel[e.id],
+                tokens: kindSet(),
+            )
+            addEdge(var a, from, edge)
+        Predicate(name):
+            let edge := AtnEdge(
+                kind: AtnEdgeKind.Predicate,
+                target: target,
+                rule: numberOf(a.hooks.predicates, name),
+                tokens: kindSet(),
+            )
+            addEdge(var a, from, edge)
+        Action(_):
+            let edge := AtnEdge(kind: AtnEdgeKind.Action, target: target, tokens: kindSet())
+            addEdge(var a, from, edge)
+        else:
+            let tokens := tokensOf(a, e)
+            addEdge(var a, from, AtnEdge(kind: AtnEdgeKind.Tokens, target: target, tokens: tokens))
+
+{ An expression rule as one primary or prefix alternative and then a loop over the
+  operators; a call of itself at the start would never end. }
+procedure addExpressionRule(var a: GrammarAnalysis, i: Integer, start, stop: Integer)
+    let alternatives := a.rules[i].alternatives
+    let loop := newState(var a)
+    let bodies := for k in heads(a, i) do alternatives[k].body
+    if length(bodies) = 1 then
+        addExpr(var a, bodies[0], start, loop, rule: i)
+    else if length(bodies) > 1 then
+        let decision := addChoice(var a, bodies, start, loop, rule: i)
+        a.ruleDecision[i] := decision
+    addEpsilon(var a, loop, stop)
+    var entries: List[Integer] := []
+    var numbers: List[Integer] := []
+    var levels: List[Integer] := []
+    for k := 0 to length(alternatives) - 1 do
+        if isOperator(a, i, k) then
+            let entry := newState(var a)
+            let exit := newState(var a)
+            let level := levelOf(a, i, k)
+            add(var entries, entry)
+            add(var numbers, k)
+            add(var levels, level)
+            addEpsilon(var a, loop, entry, level: level)
+            let rest := collect(skip(iter(elements(alternatives[k])), 1))
+            addSequence(var a, rest, entry, exit, rule: i)
+            addEpsilon(var a, exit, loop)
+    add(var entries, stop)
+    add(var numbers, LoopExit)
+    add(var levels, -1)
+    let decision := addDecision(
+        var a,
+        loop,
+        rule: i,
+        alternatives: entries,
+        numbers: numbers,
+        levels: levels,
+    )
+    a.loopDecision[i] := decision
+
+procedure buildNetwork(var a: GrammarAnalysis)
+    for i := 0 to length(a.rules) - 1 do
+        let start := newState(var a)
+        let stop := newState(var a)
+        add(var a.ranges, AtnRule(start: start, stop: stop))
+        let alternatives := a.rules[i].alternatives
+        if a.isExpressionRule[i] then
+            addExpressionRule(var a, i, start, stop)
+        else if length(alternatives) = 1 then
+            addExpr(var a, alternatives[0].body, start, stop, rule: i)
+        else
+            let bodies := for x in alternatives do x.body
+            let decision := addChoice(var a, bodies, start, stop, rule: i)
+            a.ruleDecision[i] := decision
+
+{ ----------------------------------------------------------------------- names }
+
+function countOf(counts: LabelCounts, label: String): LabelCount
+    return getOr(counts, label, default: LabelCount(least: 0, most: 0))
+
+{ The counts of two parts of a node, one after the other. }
+procedure addCounts(var counts: LabelCounts, other: LabelCounts)
+    for label, n in other do
+        let old := countOf(counts, label)
+        let most := min(old.most + n.most, 2)
+        counts[label] := LabelCount(least: min(old.least + n.least, 2), most: most)
+
+{ The counts where either of two parts is there. }
+function eitherCounts(a, b: LabelCounts): LabelCounts
+    var counts: LabelCounts := [:]
+    for x in [a, b] do
+        for label in x do
+            let m := countOf(a, label)
+            let n := countOf(b, label)
+            let most := max(m.most, n.most)
+            counts[label] := LabelCount(least: min(m.least, n.least), most: most)
+    return counts
+
+{ How many sons of one node `e` can give to each label. `outer` is the label of the block
+  around it. }
+function countLabels(e: Expr, outer: String): LabelCounts
+    let label := if e.label <> "" then e.label else outer
+    var counts: LabelCounts := [:]
+    if isTokenSet(e) or length(parts(e)) = 0 then
+        let isSon := case e.body of
+            Sequence(_): false
+            else: not isHook(e)
+        if label <> "" and isSon then
+            counts[label] := LabelCount(least: 1, most: 1)
+        return counts
+    case e.body of
+        Choice(items):
+            counts := countLabels(items[0], label)
+            for x in skip(iter(items), 1) do
+                counts := eitherCounts(counts, countLabels(x, label))
+        Optional(x):
+            counts := eitherCounts(counts, countLabels(x.inner, label))
+        Loop(x):
+            for name, n in countLabels(x.inner, label) do
+                let least := if x.once then n.least else 0
+                counts[name] := LabelCount(least: least, most: 2)
+        else:
+            for x in parts(e) do
+                addCounts(var counts, other: countLabels(x, label))
+    return counts
+
+{ Names the labels in alternative `body`. }
+procedure nameLabels(
+    var a: GrammarAnalysis,
+    body: Expr,
+    var members: Set[String],
+    var accessors: Set[String],
+    var d: Diagnostics,
+)
+    for e in allExprs(body) do
+        if e.label <> "" and not (e.label in a.labelNumbers) then
+            if e.label in ReservedLabels then
+                let problem := "clashes with the parse tree API; choose another name"
+                error(var d, e.pos, message: "label '{e.label}' {problem}")
+            a.labelNumbers[e.label] := length(a.labels)
+            add(var a.labels, e.label)
+            add(var a.labelMembers, memberName(e.label, var members))
+            add(var a.accessors, routineName(e.label, var accessors))
+
+procedure nameParts(var a: GrammarAnalysis, var d: Diagnostics)
+    var kindNumbers: Map[String, Integer] := [:]
+    var kindMembers: Set[String] := ["Token", "Error"]
+    var ruleNames: Set[String] := []
+    var labelMembers: Set[String] := ["Unlabelled"]
+    var accessors: Set[String] := []
+    for name in ReservedLabels do
+        add(var accessors, name)
+    var counts: Map[Integer, LabelCounts] := [:]  { of each node kind }
+    for r in a.rules do
+        add(var a.ruleNames, memberName(r.name, var ruleNames))
+        var kinds: List[Integer] := []
+        for alternative in r.alternatives do
+            let name := if alternative.label <> "" then alternative.label else r.name
+            if not (name in kindNumbers) then
+                kindNumbers[name] := length(a.kinds)
+                add(var a.kinds, name)
+                add(var a.kindMembers, memberName(name, var kindMembers))
+            let kind := kindNumbers[name]
+            add(var kinds, kind)
+            nameLabels(var a, alternative.body, var labelMembers, var accessors, var d)
+            let added := countLabels(alternative.body, "")
+            counts[kind] := if kind in counts then eitherCounts(counts[kind], added) else added
+        add(var a.alternativeKinds, kinds)
+    a.labelUses := for _ in a.labels do LabelUse.Always
+    for _, kindCounts in counts do
+        for label, n in kindCounts do
+            let i := a.labelNumbers[label]
+            let use := (if n.most > 1 then LabelUse.Several else if n.least = 0 then LabelUse.Sometimes else LabelUse.Always)
+            a.labelUses[i] := max(a.labelUses[i], use)
+
+{ ----------------------------------------------------------------------- everything }
+
+{ The analysis of `g`, in which `checkGrammar` found no errors. Reports left recursion and
+  problems with labels. }
+export function analyzed(g: Grammar, v: TokenVocabulary, var d: Diagnostics): GrammarAnalysis
+    let rules := for r in g.rules do if r.isLexer then continue else r
+    let noKinds := for i := 1 to g.exprCount do kindSet()
+    let noNumbers := for i := 1 to g.exprCount do -1
+    let noShapes: List[Shape] := []
+    var a := GrammarAnalysis(
+        g: g,
+        v: v,
+        hooks: hooksOf(g, inLexer: false),
+        rules: rules,
+        ruleNumbers: [:],
+        ruleNames: [],
+        canBeEmpty: for i := 1 to g.exprCount do false,
+        first: noKinds,
+        follow: noKinds,
+        grammarFollow: noKinds,
+        ruleCanBeEmpty: for _ in rules do false,
+        ruleFirst: for _ in rules do kindSet(),
+        ruleFollow: [],
+        visible: visibleTokens(g, v),
+        kinds: ["token", "error"],
+        kindMembers: ["Token", "Error"],
+        alternativeKinds: [],
+        labels: [""],
+        labelMembers: ["Unlabelled"],
+        accessors: [""],
+        labelUses: [],
+        labelNumbers: [:],
+        isExpressionRule: for _ in rules do false,
+        shapes: for _ in rules do noShapes,
+        operandLevel: for i := 1 to g.exprCount do 0,
+        states: [],
+        decisions: [],
+        ranges: [],
+        decisionOf: noNumbers,
+        returnState: noNumbers,
+        ruleDecision: for _ in rules do -1,
+        loopDecision: for _ in rules do -1,
+    )
+    for i := 0 to length(rules) - 1 do
+        a.ruleNumbers[rules[i].name] := i
+    findFirstSets(var a)
+    let follow := followSets(a, startRules: true)
+    a.follow := follow.sets
+    a.ruleFollow := follow.rules
+    a.grammarFollow := followSets(a, startRules: false).sets
+    nameParts(var a, var d)
+    classify(var a, var d)
+    buildNetwork(var a)
+    checkLeftRecursion(a, var d)
+    return a
+
+export function networkOf(a: GrammarAnalysis): Network
+    return network(a.states, a.decisions, a.ranges)
+
+{ Whether `e` always ends with a token in `lineEnds` or a rule in `rules`. }
+function endsWithLine(a: GrammarAnalysis, e: Expr, lineEnds: KindSet, rules: List[Boolean]): Boolean
+    if isTokenSet(e) then
+        return isSubset(tokensOf(a, e), lineEnds)
+    case e.body of
+        Sequence(items):
+            for i := length(items) - 1 downto 0 do
+                let x := items[i]
+                if not (x.body is Predicate(_)) and not (x.body is Action(_)) then
+                    if not endsWithLine(a, x, lineEnds, rules) then
+                        return false
+                    if not a.canBeEmpty[x.id] then
+                        return true
+            return false
+        RuleRef(name): return rules[a.ruleNumbers[name]]
+        Literal(_): return isSubset(tokensOf(a, e), lineEnds)
+        TokenRef(_): return isSubset(tokensOf(a, e), lineEnds)
+        else: return all(iter(parts(e)), x => endsWithLine(a, x, lineEnds, rules))
+
+{ The rules that always end with a token in `lineEnds`. }
+function rulesEndingIn(a: GrammarAnalysis, lineEnds: KindSet): KindSet
+    var ends := for _ in a.rules do true
+    var changed := true
+    while changed do
+        changed := false
+        for i := 0 to length(a.rules) - 1 do
+            if ends[i] then
+                for alternative in a.rules[i].alternatives do
+                    if not endsWithLine(a, alternative.body, lineEnds, rules: ends) then
+                        ends[i] := false
+                        changed := true
+    return kindSet(for i := 0 to length(ends) - 1 do if ends[i] then i else continue)
+
+{ The layout tokens, if the grammar wants the parser to recover by lines. }
+export function lineTokens(a: GrammarAnalysis): Option[LineTokens]
+    if a.g.indentation is Some(block) then
+        if length(block.restart) > 0 then
+            let newline := a.v.byName[block.newline.value]
+            let dedent := a.v.byName[block.dedent.value]
+            return Some(LineTokens(
+                newline: newline,
+                indent: a.v.byName[block.indent.value],
+                dedent: dedent,
+                lineRules: rulesEndingIn(a, kindSet([newline, dedent])),
+            ))
+    return None

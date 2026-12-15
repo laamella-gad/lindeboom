@@ -1,0 +1,44 @@
+// A small C, where what a name means decides how it is parsed: after `typedef int T;`,
+// `T * x;` declares `x`, and without it, it multiplies. MiniCHooks.pst keeps the types and
+// variables of each scope.
+grammar MiniC;
+
+options { state = Scopes; }
+
+file        : item* EOF ;
+item        : function | declaration ;
+function    : type name=ID @openScope '(' (parameter (',' parameter)*)? ')' block @closeScope ;
+parameter   : type declarator @declareVariable ;
+declaration : 'typedef' type declarator @declareType ';'    # typedef
+            | type variable (',' variable)* ';'             # variables
+            ;
+variable    : declarator @declareVariable ('=' expr)? ;
+declarator  : '*'* name=ID ('[' INT? ']')* ;
+type        : 'int' | 'char' | 'void' | &isTypeName ID ;
+
+block       : '{' @openScope statement* '}' @closeScope ;
+statement   : block                                         # nested
+            | declaration                                   # local
+            | 'if' '(' expr ')' statement ('else' statement)?   # if
+            | 'while' '(' expr ')' statement                # while
+            | 'return' expr? ';'                            # return
+            | expr? ';'                                     # expression
+            ;
+
+expr        : expr '(' (expr (',' expr)*)? ')'              # call
+            | expr '[' expr ']'                             # index
+            | op=('-' | '*' | '&' | '!') expr               # unary
+            | &isCast '(' type '*'* ')' expr                # cast
+            | expr op=('*' | '/') expr                      # product
+            | expr op=('+' | '-') expr                      # sum
+            | expr op=('<' | '==') expr                     # comparison
+            | <assoc=right> expr '=' expr                   # assign
+            | '(' expr ')'                                  # group
+            | ID                                            # name
+            | INT                                           # number
+            ;
+
+ID      : [a-zA-Z_] [a-zA-Z0-9_]* ;
+INT     : [0-9]+ ;
+WS      : [ \t\r\n]+ -> skip ;
+COMMENT : '/*' .*? '*/' -> skip ;

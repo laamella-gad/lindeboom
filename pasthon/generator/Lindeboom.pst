@@ -1,0 +1,288 @@
+program Lindeboom
+
+{ The command line tool. }
+
+uses (
+    Analysis, Checks, Env, Files, Generator, GrammarModel, HookedParse, Hooks, Interpreter, IO,
+    LexerBuilder, LindeboomDiagnostics from "../runtime", LindeboomLexer from "../runtime",
+    LindeboomParser from "../runtime", OutputFiles, Paths, Processes, Reader, Strings, Vocabulary
+)
+
+const
+    Version = "0.1.0"
+    Usage = """
+        Usage:
+          lindeboom check <grammar.ldb>            report grammar problems
+          lindeboom gen [options] <grammar.ldb>    write <Name>Tree, <Name>Lexer and <Name>Parser
+          lindeboom parse [options] <grammar.ldb> <input>
+                                                   parse input without generating code
+
+        Options:
+          -o, --out <dir>     gen: output directory (default: the grammar's directory)
+          --standalone        gen: copy the runtime next to the generated units
+          --runtime <dir>     gen: the directory of the runtime, relative to the output
+          -r, --rule <name>   parse: start rule (default: the first parser rule)
+          --tree              parse: print the parse tree
+          --tokens            parse: print the tokens instead of parsing
+          -h, --help          show this help
+          -v, --version       show the version
+        """
+
+    RuntimeUnits = ["Diagnostics", "Lexer", "Parser", "Prediction", "Sets"]
+    { Where `--standalone` puts the runtime. }
+    StandaloneDir = "lindeboomRuntime"
+
+type
+    Options = record
+        outDir: String
+        runtimeDir: String
+        rule: String
+        standalone: Boolean
+        tree: Boolean
+        tokens: Boolean
+
+    Loaded = record
+        g: Grammar
+        v: TokenVocabulary
+        tables: LexerTables
+        { Only if it was asked for. }
+        a: Option[GrammarAnalysis]
+
+procedure complain(message: String)
+    writelnErr("lindeboom: {message}")
+
+{ Prints `d`. The result is whether there were errors. }
+function reportAll(d: Diagnostics): Boolean
+    for x in sorted(d) do
+        writelnErr(toString(x))
+    let count := errorCount(d)
+    if count > 0 then
+        writelnErr(if count = 1 then "1 error" else "{count} errors")
+    return count > 0
+
+{ Reads, checks and analyzes a grammar, the parser rules only if `parser`. Reports what is
+  wrong; the error is then the exit status. }
+function load(path: String, parser: Boolean): Result[Loaded, Integer]
+    let source := readBytes(path)
+    if source is Ok(text) then
+        var d := diagnostics(path)
+        let read := readGrammar(text, var d)
+        if read is Some(g) then
+            if not hasErrors(d) then
+                checkGrammar(g, var d)
+            if not hasErrors(d) then
+                let v := vocabulary(g)
+                let tables := lexerTables(g, v, var d)
+                let a := if parser then analyzed(g, v, var d)
+                if not reportAll(d) then
+                    return Ok(Loaded(g: g, v: v, tables: tables, a: a))
+                return Err(1)
+        _ := reportAll(d)
+        return Err(1)
+    complain("cannot read '{path}'")
+    return Err(2)
+
+function check(path: String): Result[Integer, Integer]
+    let l := try load(path, parser: true)
+    let lexerRules := length(for r in l.g.rules do if r.isLexer then r else continue)
+    let parserRules := length(l.g.rules) - lexerRules
+    writeln("{path}: ok ({parserRules} parser rules, {lexerRules} lexer rules)")
+    return Ok(0)
+
+{ ----------------------------------------------------------------------- generating }
+
+function writeText(path: String, text: String): Result[Integer, String]
+    let written := writeFile(path, text)
+    if isErr(written) then
+        return Err("cannot write '{path}'")
+    writeln("wrote {path}")
+    return written
+
+{ Copies the runtime into `dir`. }
+function copyRuntime(dir: String): Result[Integer, String]
+    let source := try ownRuntime()
+    _ := try makeDirs(dir)
+    for name in RuntimeUnits do
+        let fileName := "Lindeboom{name}.pst"
+        let file := try open("{source}/{fileName}")
+        _ := try writeText("{dir}/{fileName}", text: try readAll(file))
+    return Ok(0)
+
+{ The directory of the grammar at `path`, where its hooks are, from `dir`; "" if it's the
+  same one. }
+function hooksDirFrom(dir: String, path: String): Result[String, String]
+    let own := if dirName(path) = "" then "." else dirName(path)
+    let way := try pathFrom(dir, target: own)
+    return Ok(if way = "." then "" else way)
+
+function writeUnits(
+    l: Loaded,
+    a: GrammarAnalysis,
+    path: String,
+    options: Options,
+): Result[Integer, String]
+    var dir := if options.outDir <> "" then options.outDir else dirName(path)
+    if dir = "" then
+        dir := "."
+    if isErr(makeDirs(dir)) or not isDir(dir) then
+        return Err("cannot create '{dir}'")
+    var runtimeDir := options.runtimeDir
+    if options.standalone then
+        runtimeDir := StandaloneDir
+        _ := try copyRuntime("{dir}/{StandaloneDir}")
+    else if runtimeDir = "" then
+        runtimeDir := try pathFrom(dir, target: try ownRuntime())
+    let grammarFile := baseName(path)
+    let hooksDir := if hasHooks(l.g) then try hooksDirFrom(dir, path) else ""
+    let base := "{dir}/{unitPrefix(l.g)}"
+    let lexer := lexerUnit(
+        l.g,
+        l.v,
+        l.tables,
+        grammarFile,
+        runtimeDir: runtimeDir,
+        hooksDir: hooksDir,
+    )
+    let tree := treeUnit(a, grammarFile, runtimeDir: runtimeDir)
+    _ := try writeText("{base}Tree.pst", text: tree)
+    _ := try writeText("{base}Lexer.pst", text: lexer)
+    return writeText("{base}Parser.pst", text: parserUnit(
+        a,
+        grammarFile,
+        runtimeDir: runtimeDir,
+        hooksDir: hooksDir,
+    ))
+
+function generate(path: String, options: Options): Result[Integer, Integer]
+    let l := try load(path, parser: true)
+    if l.a is Some(a) then
+        if writeUnits(l, a, path, options) is Err(message) then
+            complain(message)
+            return Err(2)
+        for problem in hookProblems(l.g, path, severity: "warning") do
+            writelnErr(problem)
+    return Ok(0)
+
+{ ----------------------------------------------------------------------- parsing }
+
+function printTokens(l: Loaded, source: List[Byte], fileName: String): Integer
+    var d := diagnostics(fileName)
+    for t in tokenize(l.tables, source, var d) do
+        let name := l.v.tokens[t.kind].name
+        let hidden := if t.hidden then " (hidden)" else ""
+        writeln("{t.line}:{t.column} {name} {escaped(text(t, source))}{hidden}")
+    return if reportAll(d) then 1 else 0
+
+{ The number of the start rule. }
+function startRule(a: GrammarAnalysis, name: String): Option[Integer]
+    if name = "" and length(a.rules) > 0 then
+        return Some(0)
+    return get(a.ruleNumbers, name)
+
+{ Parses with a program that is built for the grammar, as the interpreter can't run its
+  hooks. `rule` is -1 for the tokens. The result is the exit status. }
+function runHooked(
+    l: Loaded,
+    a: GrammarAnalysis,
+    path: String,
+    inputPath: String,
+    rule: Integer,
+    tree: Boolean,
+): Integer
+    let problems := hookProblems(l.g, path, severity: "error")
+    for problem in problems do
+        writelnErr(problem)
+    if length(problems) > 0 then
+        return 1
+    case hookedParser(a, l.tables, path, version: Version) of
+        Ok(parser):
+            let name := if rule < 0 then "-" else a.rules[rule].name
+            let status := run(parser, [name, if tree then "tree" else "", inputPath])
+            if status is Ok(code) then
+                return code
+            complain("cannot run '{parser}'")
+            return 2
+        Err(message):
+            complain(message)
+            return 2
+
+function parse(path: String, inputPath: String, options: Options): Result[Integer, Integer]
+    let l := try load(path, parser: true)
+    if readBytes(inputPath) is Ok(source) then
+        if l.a is Some(a) then
+            if options.tokens and not isEmpty(hooksOf(l.g, inLexer: true)) then
+                return Ok(runHooked(l, a, path, inputPath, rule: -1, tree: false))
+            if options.tokens then
+                return Ok(printTokens(l, source, fileName: inputPath))
+            if startRule(a, options.rule) is Some(rule) then
+                if hasHooks(l.g) then
+                    return Ok(runHooked(l, a, path, inputPath, rule: rule, tree: options.tree))
+                var d := diagnostics(inputPath)
+                let tokens := tokenize(l.tables, source, var d)
+                let result := interpret(a, tokens, source, rule, d)
+                let failed := reportAll(result.diagnostics)
+                if options.tree then
+                    write(treeText(result.tree, treeNames(a)))
+                else if not failed then
+                    writeln("{inputPath}: ok")
+                return Ok(if failed then 1 else 0)
+            complain("no parser rule '{options.rule}'")
+            return Err(2)
+    complain("cannot read '{inputPath}'")
+    return Err(2)
+
+function command(arguments: List[String]): Result[Integer, Integer]
+    var options := Options(
+        outDir: "",
+        runtimeDir: "",
+        rule: "",
+        standalone: false,
+        tree: false,
+        tokens: false,
+    )
+    var names: List[String] := []
+    var pending := ""  { the option whose value comes next }
+    for argument in arguments do
+        var key := argument
+        var value := argument
+        if pending <> "" then
+            key := pending
+            pending := ""
+        else if startsWith(argument, prefix: "--") and isSome(find(argument, sub: "=")) then
+            let at := getOr(find(argument, sub: "="), default: 0)
+            key := slice(argument, 0, at)
+            value := slice(argument, at + 1, byteLength(argument))
+        else if argument in ["-o", "--out", "-r", "--rule", "--runtime"] then
+            pending := argument
+            continue
+        case key of
+            "-h", "--help":
+                writeln(Usage)
+                return Ok(0)
+            "-v", "--version":
+                writeln("lindeboom {Version}")
+                return Ok(0)
+            "-o", "--out": options.outDir := value
+            "-r", "--rule": options.rule := value
+            "--runtime": options.runtimeDir := value
+            "--standalone": options.standalone := true
+            "--tree": options.tree := true
+            "--tokens": options.tokens := true
+            else:
+                if startsWith(key, prefix: "-") then
+                    writelnErr("lindeboom: unknown option '{key}'\n\n{Usage}")
+                    return Err(2)
+                add(var names, argument)
+    if pending = "" and length(names) = 2 and names[0] = "check" then
+        return check(names[1])
+    if pending = "" and length(names) = 2 and names[0] = "gen" then
+        return generate(names[1], options)
+    if pending = "" and length(names) = 3 and names[0] = "parse" then
+        return parse(names[1], inputPath: names[2], options: options)
+    writelnErr(Usage)
+    return Err(2)
+
+let status := case command(args()) of
+    Ok(code): code
+    Err(code): code
+halt(status)

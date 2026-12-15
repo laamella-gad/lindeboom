@@ -1,0 +1,83 @@
+unit CaseFile
+
+{ The test cases in `cases.txt`: grammars, inputs for them, and what should come out. They
+  were recorded from the tests of the Nim version, the outcomes too.
+
+  A case starts with a line `grammar`, followed by the grammar's lines after `| `, or
+  with `tokens "INPUT"` or `tree RULE "INPUT"`, which use the last grammar. Then comes the
+  expected output, after `> `: the diagnostics of the grammar; the tokens and
+  the errors; or the errors and the tree. Bytes are written as in `\n`, `\\` and `\xE9`. }
+
+uses Files, Strings
+
+type
+    export CaseKind = (GrammarCase, TokensCase, TreeCase)
+
+    export TestCase = record
+        export kind: CaseKind
+        { The line it starts at. }
+        export line: Integer
+        { Only for a tree. }
+        export rule: String
+        { The grammar's source, or the input. }
+        export source: List[Byte]
+        export expected: List[Byte]
+
+function hexDigit(b: Byte): Integer
+    let n := Integer(b)
+    return if n >= Integer('A') then n - Integer('A') + 10 else n - Integer('0')
+
+{ Adds the bytes that `text` from `start` on stands for, up to a `"` if it is quoted. }
+procedure addDecoded(var target: List[Byte], text: List[Byte], start: Integer, quoted: Boolean)
+    while start < length(text) and not (quoted and text[start] = Byte('"')) do
+        if text[start] <> Byte('\\') then
+            add(var target, text[start])
+            inc(var start)
+        else if text[start + 1] = Byte('x') then
+            add(var target, Byte(16 * hexDigit(text[start + 2]) + hexDigit(text[start + 3])))
+            inc(var start, 4)
+        else
+            let code := case Char(text[start + 1]) of
+                'n': 10
+                'r': 13
+                't': 9
+                else: Integer(text[start + 1])
+            add(var target, Byte(code))
+            inc(var start, 2)
+
+{ What is added to a block of lines for `line`, after its first character and a space. }
+procedure addLine(var target: List[Byte], line: String)
+    addDecoded(var target, text: bytes(line), start: 2, quoted: false)
+    add(var target, Byte(10))
+
+function newCase(line: String, number: Integer): TestCase
+    let kind := (
+        if startsWith(line, prefix: "tokens") then CaseKind.TokensCase else if startsWith(line, prefix: "tree") then CaseKind.TreeCase else CaseKind.GrammarCase
+    )
+    var source: List[Byte] := []
+    var rule := ""
+    if kind <> CaseKind.GrammarCase then
+        let before := split(line, separator: "\"")[0]
+        addDecoded(var source, text: bytes(line), start: byteLength(before) + 1, quoted: true)
+        if kind = CaseKind.TreeCase then
+            rule := split(line, separator: " ")[1]
+    return TestCase(kind: kind, line: number, rule: rule, source: source, expected: [])
+
+export function readCases(path: String): Result[List[TestCase], String]
+    let text := try readAll(try open(path))
+    var cases: List[TestCase] := []
+    var number := 0
+    for line in lines(text) do
+        inc(var number)
+        let last := length(cases) - 1
+        if startsWith(line, prefix: "|") then
+            addLine(var cases[last].source, line)
+        else if startsWith(line, prefix: ">") then
+            addLine(var cases[last].expected, line)
+        else if line <> "" then
+            add(var cases, newCase(line, number))
+    { a grammar's last line had no line end }
+    for i := 0 to length(cases) - 1 do
+        if cases[i].kind = CaseKind.GrammarCase then
+            removeLast(var cases[i].source)
+    return Ok(cases)

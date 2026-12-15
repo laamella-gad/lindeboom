@@ -1,0 +1,151 @@
+unit ParsingTests
+
+{ What the cases in `cases.txt` can't show: how much work prediction does, what stays in
+  its cache, and the routines for trees and errors. }
+
+uses (
+    Analysis from "../generator", Checks from "../generator", GrammarModel from "../generator",
+    Interpreter from "../generator", LexerBuilder from "../generator",
+    LindeboomDiagnostics from "../runtime", LindeboomLexer from "../runtime",
+    LindeboomParser from "../runtime", LindeboomPrediction from "../runtime",
+    Reader from "../generator", Strings, Vocabulary from "../generator"
+)
+
+type
+    Loaded = record
+        a: GrammarAnalysis
+        tables: LexerTables
+
+const
+    LexerRules = "\nID : [a-z]+ ;\nINT : [0-9]+ ;\nWS : [ ]+ -> skip ;\n"
+
+function load(rules: String): Loaded
+    var d := diagnostics("test.ldb")
+    let g := readGrammar(bytes("grammar T;\n{rules}{LexerRules}"), var d).get()
+    checkGrammar(g, var d)
+    let v := vocabulary(g)
+    let tables := lexerTables(g, v, var d)
+    let a := analyzed(g, v, var d)
+    assert not hasErrors(d)
+    return Loaded(a: a, tables: tables)
+
+function parse(
+    l: Loaded,
+    input: String,
+    cache: ref PredictionCache := predictionCache(),
+): ParseResult[PlainNode]
+    var d := diagnostics("input")
+    let source := bytes(input)
+    return interpret(l.a, tokenize(l.tables, source, var d), source, 0, d, cache)
+
+{ The prediction work of parsing each of `inputs` in turn with one cache. }
+function warmWork(rules: String, inputs: List[String]): List[Integer]
+    let l := load(rules)
+    let cache := predictionCache()
+    var work: List[Integer] := []
+    for input in inputs do
+        let before := predictionWork(cache)
+        assert not hasErrors(parse(l, input, cache).diagnostics)
+        add(var work, predictionWork(cache) - before)
+    return work
+
+function kindNumber(l: Loaded, name: String): Integer
+    for i := 0 to length(l.a.v.tokens) - 1 do
+        if l.a.v.tokens[i].name = name then
+            return i
+    assert false, "no token {name}"
+    return 0
+
+test "nested choices with the same prefix take polynomial work"
+    { Each level decides whether it owns a trailing `y`, reading to the end of the input
+      over configurations for every level: about cubic in the depth. }
+    let l := load("s : a EOF ;\na : 'x' a 'y' | 'x' a | 'x' ;")
+    var previous := 0
+    for depth in [9, 18, 36] do
+        let cache := predictionCache()
+        let input := "{repeated("x ", depth)}{repeated("y ", depth - 1)}"
+        assert not hasErrors(parse(l, input, cache).diagnostics)
+        assert previous = 0 or predictionWork(cache) <= 8 * previous
+        previous := predictionWork(cache)
+
+test "an ambiguous loop takes linear work"
+    let l := load("s : ('x' | 'x' 'x')* 'z' EOF ;")
+    var previous := 0
+    for size in [16, 32, 64] do
+        let cache := predictionCache()
+        assert not hasErrors(parse(l, "{repeated("x ", size)}z", cache).diagnostics)
+        assert previous = 0 or 2 * predictionWork(cache) <= 5 * previous
+        previous := predictionWork(cache)
+
+test "a warm cache needs no work"
+    let pair := "p q x p q y "
+    let lists := [repeated(pair, 50), repeated(pair, 50), repeated(pair, 500)]
+    let work := warmWork("s : a* ;\na : ID ID 'x' | ID ID 'y' ;", lists)
+    assert work[0] < 100 and work[1] = 0 and work[2] = 0
+
+test "leaving a rule and an operator loop stay local"
+    let empty := warmWork("s : (a ID ';')* ;\na : ID | ;", ["p q ; r ;", "p q ; r ; s t ; u ;"])
+    assert empty[1] = 0
+    let long := "1{repeated(" * 2 + 3 + +", 33)}"
+    let rules := "e : e '*' e | e '+' e | e '+' '+' | INT ;"
+    assert warmWork(rules, ["1 * 2 + 3 + + * 4", long, long])[2] = 0
+
+test "an explicit EOF needs no full context"
+    let l := load("s : ID EOF | ID ID EOF ;")
+    let cache := predictionCache()
+    for input in ["p", "p q"] do
+        assert not hasErrors(parse(l, input, cache).diagnostics)
+    assert fullContextPredictions(cache) = 0
+
+test "full context leaves nothing in the cache"
+    let l := load(
+        "s : '(' s ')' | x ;\nx : '$' y | '@' z ;\ny : e ID ;\nz : e INT ID ;\ne : INT | ;",
+    )
+    let cache := predictionCache()
+    var stacks: List[Integer] := []
+    for depth in [2, 3, 20] do
+        let input := "{repeated("(", depth)} @ 34 abc {repeated(")", depth)}"
+        assert not hasErrors(parse(l, input, cache).diagnostics)
+        add(var stacks, cachedStacks(cache))
+    assert fullContextPredictions(cache) = 3
+    assert stacks[1] = stacks[0] and stacks[2] = stacks[0]
+
+test "a syntax error is kept as data"
+    let l := load("s : a ';' ;\na : '(' INT? ')' ;")
+    let d := parse(l, "( x ;").diagnostics
+    assert errorCount(d) = 1
+    let e := sorted(d)[0].syntax.get()
+    assert e.hasToken and e.pos = SourcePos(line: 1, column: 3) and e.text = "x"
+    assert e.message = "expected ')' or INT but found ID 'x'"
+    assert e.rules = ["s", "a"]
+    assert e.expected = [kindNumber(l, "')'"), kindNumber(l, "INT")]
+    assert e.found = kindNumber(l, "ID")
+
+    let lexed := sorted(parse(load("s : ID ;"), "x $").diagnostics)[0]
+    assert not lexed.syntax.get().hasToken and lexed.syntax.get().text = "$"
+    assert lexed.message = "unexpected character '$'"
+
+function words(e: SyntaxError): String
+    if not e.hasToken then
+        return "bad character {e.text}"
+    return "wanted {length(e.expected)} kinds in {e.rules[length(e.rules) - 1]}, got {e.text}"
+
+test "a program can word the syntax errors"
+    let d := reworded(parse(load("s : '(' ID ')' ;"), "( $ 1 )").diagnostics, words)
+    assert (for x in sorted(d) do x.message) = ["bad character $", "wanted 1 kinds in s, got 1"]
+
+test "tokens without a label are found by kind"
+    let l := load("s : 'virtual'? name=ID ;")
+    let kind := kindNumber(l, "'virtual'")
+    let n := parse(l, "virtual x").tree
+    assert has(n, kind) and text(tokenSon(n, kind).get()) = "virtual"
+    assert text(son(n, 1).get()) = "x" and text(n) = "virtual x"
+    assert pos(theSon(n, 1)) = SourcePos(line: 1, column: 9)
+    let m := parse(l, "x").tree
+    assert not has(m, kind) and tokenSon(m, kind).isNone()
+
+test "node kinds of rules and labels with one name are shared"
+    let l := load("s : x # if | y # token ;\nx : ID ;\ny : t=INT ;\ntoken : ID ;")
+    assert l.a.kinds = ["token", "error", "if", "token", "x", "y"]
+    assert l.a.kindMembers = ["Token", "Error", "If", "Token2", "X", "Y"]
+    assert l.a.labels = ["", "t"]

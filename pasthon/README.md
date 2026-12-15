@@ -1,0 +1,272 @@
+# Lindeboom in Pasthon
+
+Lindeboom written in [Turbo Pasthon](https://github.com/matozoid/turbo_pasthon), and
+generating Pasthon. It reads the same `.ldb` grammars as the Nim version and gives the
+same trees and diagnostics for them; the root `README.md` describes those grammars, the
+parse tree and the errors, and this file only says what is different. Three things are
+new and exist only here: lexer modes, predicates, and hooks, which are routines of
+the grammar's own that the lexer and the parser call. The work is described in
+`issues/0031` to `issues/0037`.
+
+## Contents
+
+- [Building and testing](#building-and-testing)
+- [The command-line tool](#the-command-line-tool)
+- [The generated code](#the-generated-code)
+- [Lexer modes](#lexer-modes)
+- [Hooks](#hooks)
+- [Indentation: restarting lines](#indentation-restarting-lines)
+- [Differences from the Nim version](#differences-from-the-nim-version)
+- [Pasthon's own grammar](#pasthons-own-grammar)
+- [Speed](#speed)
+
+## Building and testing
+
+It needs the Pasthon compiler, `pst`, and nothing else; `PST` names another one.
+
+```sh
+pasthon/build.sh        # bin/lindeboom-pst, and the parsers of the examples
+pasthon/test.sh         # builds, then runs every test; some minutes
+pasthon/test.sh --quick # the same without building a parser for each case
+```
+
+| Directory | |
+|---|---|
+| `generator/` | the program: grammar front end, checks, lexer and parser generators, the interpreter |
+| `runtime/` | the units that generated code uses: `LindeboomLexer`, `LindeboomParser`, `LindeboomPrediction`, `LindeboomDiagnostics`, `LindeboomSets` |
+| `examples/` | the examples of the Nim version as Pasthon programs, and grammars with modes and hooks |
+| `tests/` | the cases recorded from the Nim version's tests, samples, golden files |
+
+The front end is generated from `generator/Ldb.ldb`, and its three units are checked in
+so that a clean checkout builds; `build.sh` regenerates them, and `test.sh` checks that
+they are a fixpoint. Other generated units are not checked in. `tests/golden/` has
+copies of the units generated for five grammars: after a deliberate change to the code
+generator, copy the new ones over them, as `<Unit>.pst.golden`.
+
+`tests/cases.txt` holds 1,238 cases recorded from the Nim version's tests, with their
+outcomes: `Cases` runs each with the interpreter, again with the full-context
+prediction only, and (without `--quick`) through a generated parser, and expects the
+Nim version's tokens, trees and diagnostics each time.
+
+## The command-line tool
+
+The commands and options are the Nim version's, with one more:
+
+| Option | Command | |
+|---|---|---|
+| `--runtime <dir>` | `gen` | where the generated units find the runtime, relative to the output directory |
+
+`gen` writes three units, named after the grammar: `grammar CalcVar;` gives
+`CalcVarTree.pst`, `CalcVarLexer.pst` and `CalcVarParser.pst`. They use the runtime
+with `from "<dir>"`; by default the directory of the runtime this tool was built from,
+relative to the output. `--standalone` copies the runtime into `lindeboomRuntime/`
+next to them.
+
+`parse` runs the interpreter, unless the grammar has hooks, which the interpreter
+can't call. Then it generates the parser, builds it with `pst` together with the hooks
+unit and a small driver program, and runs that. The program is kept in
+`$XDG_CACHE_HOME/lindeboom` (or `~/.cache/lindeboom`), by a hash of the grammar, the
+hooks and the runtime, so only the first `parse` after a change waits for the compiler.
+
+## The generated code
+
+`<Name>Tree` has the enums and the tree's type:
+
+- `<Name>TokenKind`: `EOF`, the literals (`Plus` for `'+'`), the lexer rules, the
+  tokens of `tokens { }`;
+- `<Name>NodeKind`: `Token`, `Error`, then one per alternative label or unlabelled rule;
+- `<Name>Label`: `Unlabelled`, then one per label;
+- `<Name>Node`, which is `ParseNode[<Name>NodeKind, <Name>Label, <Name>TokenKind]`;
+- `<Name>Names`, the names as the grammar has them, and `treeText(n)`;
+- a function per label: `left(n)` is the son labelled `left`; for a label that can
+  name several sons, the list of them.
+
+`<Name>Lexer` has `tokenize<Name>(source, var d)`, and `<Name>Parser` a function per
+parser rule:
+
+```pasthon
+let r := parseExpression(source)               { a String or a List[Byte] }
+if hasErrors(r.diagnostics) then
+    for x in r.diagnostics.items do
+        writeln("{x.pos.line}:{x.pos.column}: {x.message}")
+else
+    writeln(treeText(r.tree))
+```
+
+A `ParseResult` has the `tree`, the `diagnostics` and, new here, the `hidden` tokens
+(those on the hidden channel, such as comments), which the tree leaves out: what a
+formatter needs to keep them. A grammar with a `state` option (see Hooks) also gets
+a `parse<Rule>(source, var state)` that starts from and leaves the given state.
+
+The parse functions take a `cache: ref PredictionCache`. What prediction has worked
+out is kept there, and it is the same for every input of the grammar: a program that
+parses many files makes one cache with `predictionCache()` and passes it to every
+call. Pasthon has no global variables, so the generated code can't keep it by itself.
+On Turbo Pasthon's 799 test files, a cache for all of them halves the time.
+
+A node is a `ParseNode` record with `kind`, `edge` (its label), `token` (for a token)
+and `sons`. The runtime's routines on nodes:
+
+| | |
+|---|---|
+| `text(n)`, `pos(n)` | the source text of `n`, from its first token to its last; where it starts |
+| `startOf(n)`, `stopOf(n)` | the byte offsets of the start of its first token and the end of its last; -1 without tokens |
+| `son(n, label)`, `theSon(n, label)`, `sonsWith(n, label)` | the son with a label, as an `Option`, as a node, or all of them |
+| `tokenSon(n, kind)`, `has(n, kind)`, `isToken(n, kind)` | a son that is a token of `kind`; whether there is one; whether `n` is one |
+| `treeText(n, names)` | the tree as text, as `parse --tree` prints it |
+
+Syntax errors keep what they are about as data (`SyntaxError`: the position, the
+token found, the kinds expected, the rules being parsed), as in the Nim version.
+Instead of the Nim version's `formatter`, `reworded(d, wording)` gives the
+diagnostics with each syntax error in the words of the function `wording`.
+
+## Lexer modes
+
+A `modes` block gives the lexer modes: sets of rules that apply in part of the input,
+such as the text of a string and the expressions in it. A mode says which rules it
+has, and which tokens enter or leave modes:
+
+```antlr
+modes {
+  DEFAULT  : on '`' -> push Template;
+  Template : rules TEMPLATE_TEXT; on '`' -> pop; on '${' -> push Expr;
+  Expr     : rules DEFAULT; on '{' -> push Expr; on '}' -> pop;
+}
+```
+
+A mode matches the tokens it names, in `rules` and in its `on`s, and those of the modes
+it names in `rules` (`rules DEFAULT` takes those of `DEFAULT`). `DEFAULT` matches every
+literal and lexer rule that no other mode names. `on T -> push M` and
+`on T -> pop` change the mode after a token `T`, a literal or a lexer rule; a mode
+that takes the rules of `DEFAULT` can name one of them in an `on` and keep it.
+`examples/minijs` has template literals, and `examples/pasthon` strings with
+placeholders, text blocks and comments that nest.
+
+## Hooks
+
+A hook is a routine that the grammar names and the generated code calls. They are in
+a unit next to the grammar named after it, `<Name>Hooks.pst`, which the grammar's
+author writes. `&name` is a predicate, a function that says whether something may be
+matched; `@name` an action, a procedure that does something. Both work in lexer rules
+and in parser rules.
+
+In a lexer rule, a predicate decides whether the rule may match here, and an action
+gets the lexer with the token matched so far and can move its end:
+
+```antlr
+DOLLAR_STRING : '$' ([a-z_] [a-z0-9_]*)? '$' @toSameTag ;
+BAD_COMMENT   : &isUnclosed '{' @toEnd ;
+```
+
+```pasthon
+export function isUnclosed(lexer: Lexer): Boolean
+export procedure toSameTag(var lexer: Lexer)
+```
+
+`setStop(var lexer, at)` gives the token its end; an end at its start means that
+nothing matches, which is an error in the input. `byteAt(lexer, at)`,
+`lastToken(lexer)`, `leaveModes(var lexer)` and `modeDepth(lexer)` help.
+
+In a parser rule, a predicate gets a view of the parser, and an action also the node
+being built:
+
+```antlr
+type      : 'int' | 'char' | &isTypeName ID ;
+parameter : type declarator @declareVariable ;
+```
+
+```pasthon
+export function isTypeName(view: MiniCView, state: Scopes): Boolean
+export procedure declareVariable(view: MiniCView, n: MiniCNode, var state: Scopes)
+```
+
+`look(view, k)` is the kind of the token `k` ahead (1 is the next one to match, 0 the
+last one matched), `lookText(view, k)` its text, and `isAdjacent(view)`,
+`isOnNewLine(view)` and `hiddenBefore(view)` say what is between tokens.
+
+`options { state = T; }` gives the parser's hooks a state of type `T`, from
+`initialState(): T` in the hooks unit; `lexerState` does the same for the lexer's
+hooks, with `initialLexerState()`. Without them, hooks take no state.
+
+`check` and `gen` say which hooks the unit lacks, at the place in the grammar that
+names them, with the heading each needs; the generated code has the same as a comment
+at each call, for an error from the compiler there.
+
+Two rules a grammar's author keeps, as nothing checks them:
+
+- **A predicate changes nothing.** Prediction can ask it more than once, or not at all
+  when it already knows.
+- **A predicate only helps to choose an alternative when it stands before the
+  alternative's first token**, as in ANTLR. One further in is checked when the parser
+  gets there, and fails the alternative then, without trying another. So a predicate
+  that looks at the token after the first one says `look(view, 2)`, as `isCast` in
+  `examples/minic` does.
+
+An action runs when the parser gets to it, and not while predicting. After a syntax
+error the parser can parse the input once more from the start, with full context; the
+state is then the one it started with again.
+
+## Indentation: restarting lines
+
+Inside brackets, newlines don't count, so an unclosed `(` makes the rest of the file
+one line, and one error at the end. `restart` names tokens that start a line again
+when they come first on a line that isn't indented further than the block it is in:
+
+```antlr
+indentation {
+  newline  = NEWLINE;
+  indent   = INDENT;
+  dedent   = DEDENT;
+  brackets = '(' ')', '[' ']';
+  restart  = 'var', 'let', 'if', 'while', 'return';
+}
+```
+
+The filter then closes the brackets that are open, and the parser reports them where
+they are. It also recovers by lines in a grammar with `restart`: after an error in a
+rule that ends with a newline, it skips to the end of the line, or past the indented
+block that follows, and goes on there.
+
+The width of a line's indentation is measured from the spaces and tabs it starts with,
+whatever tokens they are part of.
+
+## Differences from the Nim version
+
+For the same grammar and input, the tokens, trees and diagnostics are the Nim
+version's, as the recorded cases check. Where they differ:
+
+- Labels named `kind`, `edge`, `token`, `sons`, `text` or `pos` are an error, as they
+  are fields and routines of every node. A label that is a Pasthon keyword gets a
+  routine with `Part` added (`ifPart(n)`); enum members start with a capital, so they
+  are never keywords.
+- Text that isn't valid UTF-8 is shown with U+FFFD in messages and `text(n)`; the
+  byte offsets are those of the input.
+- `reworded` stands for the `formatter` argument.
+- The modes, hooks, `restart` and `hidden` above are new.
+
+## Pasthon's own grammar
+
+`examples/pasthon` has Pasthon's grammar, from its `SPEC.md`, as the largest grammar
+Lindeboom has: indentation, end markers in comments, strings with placeholders, text
+blocks, comments that nest, and words that are keywords in one place only. Its hooks
+are in `PasthonHooks.pst`. `PasthonSyntax.pst` checks what isn't about the shape of
+the tree (what can be assigned to, chained comparisons, a unit's statements), and
+`PasthonMessages.pst` gives the syntax errors the compiler's codes and words.
+`PasthonCheck` prints the errors of files as the compiler does.
+
+Compared with the compiler's hand-written lexer and parser on Turbo Pasthon's 799 test
+files (2.7 MB): both accept and reject the same files, and the comments are in the
+same places. On the 163 files the compiler rejects, the first error has the same code
+in 150 and the same position in 143. On 3,000 damaged files (lines dropped, swapped,
+cut, characters inserted), the first error has the same code in 93% and the same
+position in 93% of those rejected. The compiler converted to use this parser gives the
+same syntax tree for every valid test file, and builds itself; issue 37 has the
+details.
+
+## Speed
+
+Generated parsers take about three times as long as the Nim version's (`-d:release`),
+with the same algorithm: 4.0 s against 1.2 s for 1.9 MB of Lua, 0.8 s against 0.25 s
+for 2.4 MB of JSON. Most of the difference is reference counting in the code the
+Pasthon compiler makes. The Pasthon grammar parses Turbo Pasthon's test files in
+1.5 s, against 0.9 s for the compiler's hand-written parser.

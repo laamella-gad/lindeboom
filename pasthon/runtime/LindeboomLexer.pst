@@ -1,0 +1,369 @@
+unit LindeboomLexer
+
+{ The lexer of the parsers Lindeboom generates, driven by tables.
+
+  The tables describe a DFA over UTF-8 bytes. Bytes are first mapped to classes;
+  `next[state * classCount + class]` is the next state, or -1 when there is none. Each mode
+  has its own start states, one for each way its predicates can turn out.
+
+  A grammar with hooks for its lexer gets a loop of its own over the routines `scan` and
+  `finish`, with calls of the hooks between them; for the others `tokenize` is that loop.
+
+  With an `indentation` block in the grammar, the tokens then go through a filter that
+  drops newlines inside brackets and on blank lines, and adds indent and dedent tokens
+  where the indentation of a line changes. }
+
+uses LindeboomDiagnostics, Strings
+
+type
+    { What becomes of text a rule matches: a token, a token the parser doesn't see, or
+      nothing. }
+    export TokenAction = (Emit, Hide, Skip)
+
+    { How tabs in indentation count: to the next multiple of the tab width, the same but
+      an error where the result depends on that width, or always an error. }
+    export TabMode = (Expand, Strict, Error)
+
+    { The settings of an `indentation` block, with kinds of tokens. }
+    export Indentation = record
+        export newline: Integer
+        export indent: Integer
+        export dedent: Integer
+        export opens: List[Integer]
+        export closes: List[Integer]
+        export tabs: TabMode
+        export tabWidth: Integer
+        { The kinds that start a line even after an open bracket, if they are first on one that
+          isn't further in than the line with the bracket. }
+        export restarts: List[Integer] := []
+
+    { What the lexer looks for in one mode. Bit i of a place in `starts` says that predicate
+      i of `predicates` does not hold. }
+    export LexerMode = record
+        export predicates: List[Integer]
+        export starts: List[Integer]
+
+    export LexerTables = record
+        { The class of each of the 256 bytes. }
+        export classes: List[Integer]
+        export classCount: Integer
+        export next: List[Integer]
+        { For each state the kind of the token it accepts, or -1. }
+        export acceptKind: List[Integer]
+        { For each state a `TokenAction`, by its place. }
+        export acceptAction: List[Integer]
+        export indentation: Option[Indentation] := None
+        { The first one is where the lexer starts. }
+        export modes: List[LexerMode]
+        { For each state that accepts, what happens to the mode: 0 nothing, 1 back to the one
+          before, 2 + m to mode m. Empty if there is only one mode. }
+        export changes: List[Integer] := []
+        { For each state that accepts, the number of the hook to run, or -1. Empty without
+          hooks. }
+        export hooks: List[Integer] := []
+
+    export LexerToken = record
+        { A place in the grammar's enum of token kinds; 0 is the end of the input. }
+        export kind: Integer
+        { Byte offsets in the source, `stop` not included. }
+        export start: Integer
+        export stop: Integer
+        export line: Integer
+        export column: Integer
+        { The parser doesn't see the token. }
+        export hidden: Boolean := false
+
+    { The lexer while it runs. A hook sees the token that was matched from `start` to
+      `stop`, and can give it another end. }
+    export Lexer = record
+        tables: LexerTables
+        export source: List[Byte]
+        export start: Integer
+        export stop: Integer
+        { The tokens before it, hidden ones too. }
+        export tokens: List[LexerToken]
+        { The modes that were entered, the current one last. }
+        modes: List[Integer]
+        pos: SourcePos
+        { The state that accepted the match, or -1. }
+        accepted: Integer
+        { The last character could not start a token. }
+        failed: Boolean
+
+    Indent = record
+        { With tabs expanded. }
+        width: Integer
+        { With tabs as one column. }
+        narrow: Integer
+        hasTab: Boolean
+
+const
+    InconsistentTabs = "inconsistent use of tabs and spaces in indentation"
+
+export function pos(t: LexerToken): SourcePos
+    return SourcePos(line: t.line, column: t.column)
+
+{ The text of `t`. Bytes that aren't UTF-8 are U+FFFD in it. }
+export function text(t: LexerToken, source: List[Byte]): String
+    return textOf(source, t.start, t.stop)
+
+{ Moves `pos` over `source` from offset `start` to `stop`. }
+procedure advance(var pos: SourcePos, source: List[Byte], start, stop: Integer)
+    for i := start to stop - 1 do
+        let b := Integer(source[i])
+        if b = 10 then
+            inc(var pos.line)
+            pos.column := 1
+        else if (b and $C0) <> $80 then
+            inc(var pos.column)
+
+{ ----------------------------------------------------------------------- indentation }
+
+{ The indentation of the line with offset `start`, up to there. }
+function indentAt(settings: Indentation, source: List[Byte], start: Integer): Indent
+    var i := start
+    while i > 0 and source[i - 1] <> 10 do
+        dec(var i)
+    var indent := Indent(width: 0, narrow: 0, hasTab: false)
+    for k := i to start - 1 do
+        if source[k] = 9 then
+            indent.width := (indent.width div settings.tabWidth + 1) * settings.tabWidth
+            inc(var indent.narrow)
+            indent.hasTab := true
+        else if source[k] = 32 then
+            inc(var indent.width)
+            inc(var indent.narrow)
+        else
+            break  { a comment before the first token }
+    return indent
+
+{ An empty token of `kind` just before `t`. }
+function marker(kind: Integer, t: LexerToken): LexerToken
+    return LexerToken(kind: kind, start: t.start, stop: t.start, line: t.line, column: t.column)
+
+{ Adds the indent or dedent tokens for a line that starts with `t` to `result`. The
+  result is what is wrong with its indentation, or "". }
+function indentLine(
+    settings: Indentation,
+    source: List[Byte],
+    t: LexerToken,
+    var levels: List[Indent],
+    var result: List[LexerToken],
+): String
+    let indent := indentAt(settings, source, start: t.start)
+    let strict := settings.tabs = TabMode.Strict
+    if indent.hasTab and settings.tabs = TabMode.Error then
+        return "tab in indentation; this grammar indents with spaces only"
+    let outer := levels[length(levels) - 1]
+    if indent.width > outer.width then
+        add(var levels, indent)
+        add(var result, marker(settings.indent, t))
+        { with strict tabs, the line must be indented further either way }
+        return if strict and indent.narrow <= outer.narrow then InconsistentTabs else ""
+    while indent.width < levels[length(levels) - 1].width do
+        removeLast(var levels)
+        add(var result, marker(settings.dedent, t))
+    let level := levels[length(levels) - 1]
+    if indent.width <> level.width then
+        return "unindent does not match any outer indentation level"
+    return if strict and indent.narrow <> level.narrow then InconsistentTabs else ""
+
+{ Whether only spaces and tabs come before `start` on its line. }
+function startsLine(source: List[Byte], start: Integer): Boolean
+    var i := start - 1
+    while i >= 0 and source[i] <> 10 do
+        if source[i] <> 32 and source[i] <> 9 then
+            return false
+        dec(var i)
+    return true
+
+{ `tokens` with newlines dropped inside brackets (but see `restarts`) and on lines without other tokens, an
+  indent token before the first token of a line indented further than the one before, and
+  a dedent token for each level a line closes. Ends with a newline and the remaining
+  dedents before the end of the input. After an error, goes on as if the line were
+  indented right. }
+export function withIndentation(
+    settings: Indentation,
+    source: List[Byte],
+    tokens: List[LexerToken],
+    var d: Diagnostics,
+): List[LexerToken]
+    var result: List[LexerToken] := []
+    var levels := [Indent(width: 0, narrow: 0, hasTab: false)]
+    var depth := 0  { of open brackets }
+    var atLineStart := true  { no token yet since the last newline }
+    var dropped: Option[LexerToken] := None  { the newline just before, inside brackets }
+    for t in tokens do
+        if t.hidden then
+            add(var result, t)
+        else if t.kind = settings.newline then
+            if depth = 0 and not atLineStart then
+                add(var result, t)
+                atLineStart := true
+            else if depth > 0 then
+                dropped := Some(t)
+        else if t.kind = 0 then
+            if not atLineStart then
+                add(var result, marker(settings.newline, t))
+            for i := 2 to length(levels) do
+                add(var result, marker(settings.dedent, t))
+            add(var result, t)
+        else
+            if depth > 0 and t.kind in settings.restarts and (isSome(dropped) or startsLine(source, t.start)) then
+                let indent := indentAt(settings, source, start: t.start)
+                if indent.width <= levels[length(levels) - 1].width then
+                    { the brackets were never closed; the line break can be part of a bad
+                      token, which leaves no newline }
+                    let newline := case dropped of
+                        Some(n): n
+                        None: marker(settings.newline, t)
+                    add(var result, newline)
+                    depth := 0
+                    atLineStart := true
+            dropped := None
+            if atLineStart then
+                let wrong := indentLine(settings, source, t, var levels, var result)
+                if wrong <> "" then
+                    syntaxError(var d, SyntaxError(pos: pos(t), message: wrong))
+                atLineStart := false
+            if t.kind in settings.opens then
+                inc(var depth)
+            else if t.kind in settings.closes and depth > 0 then
+                dec(var depth)
+            add(var result, t)
+    return result
+
+{ ----------------------------------------------------------------------- the lexer }
+
+export function lexer(tables: LexerTables, source: List[Byte]): Lexer
+    return Lexer(
+        tables: tables,
+        source: source,
+        start: 0,
+        stop: 0,
+        tokens: [],
+        modes: [0],
+        pos: SourcePos(line: 1, column: 1),
+        accepted: -1,
+        failed: false,
+    )
+
+export function isDone(l: Lexer): Boolean
+    return l.stop >= length(l.source)
+
+{ The predicates to ask before `scan`. }
+export function predicates(l: Lexer): List[Integer]
+    return l.tables.modes[l.modes[length(l.modes) - 1]].predicates
+
+{ Finds the longest match after the last token. Bit i of `failing` says that predicate i
+  of the mode does not hold. The result is the hook to run on the match, or -1. }
+export function scan(var l: Lexer, failing: Integer := 0): Integer
+    l.start := l.stop
+    l.accepted := -1
+    var state := l.tables.modes[l.modes[length(l.modes) - 1]].starts[failing]
+    var k := l.start
+    while k < length(l.source) do
+        let class := l.tables.classes[Integer(l.source[k])]
+        state := l.tables.next[state * l.tables.classCount + class]
+        if state < 0 then
+            break
+        inc(var k)
+        if l.tables.acceptKind[state] >= 0 then
+            l.accepted := state
+            l.stop := k
+    if l.accepted < 0 or length(l.tables.hooks) = 0 then
+        return -1
+    return l.tables.hooks[l.accepted]
+
+{ Makes a token of the match, or reports to `d` that there was none. }
+export procedure finish(var l: Lexer, var d: Diagnostics)
+    if l.accepted < 0 or l.stop <= l.start then
+        l.stop := l.start + max(utf8Length(l.source, l.start), 1)
+        if not l.failed then
+            let e := SyntaxError(
+                pos: l.pos,
+                message: describedChar(l.source, l.start),
+                text: textOf(l.source, l.start, l.stop),
+            )
+            syntaxError(var d, e)
+        l.failed := true
+    else
+        l.failed := false
+        let action := l.tables.acceptAction[l.accepted]
+        if action <> Integer(TokenAction.Skip) then
+            let t := LexerToken(
+                kind: l.tables.acceptKind[l.accepted],
+                start: l.start,
+                stop: l.stop,
+                line: l.pos.line,
+                column: l.pos.column,
+                hidden: action = Integer(TokenAction.Hide),
+            )
+            add(var l.tokens, t)
+        if length(l.tables.changes) > 0 then
+            let change := l.tables.changes[l.accepted]
+            if change = 1 and length(l.modes) > 1 then
+                removeLast(var l.modes)
+            else if change > 1 then
+                add(var l.modes, change - 2)
+    advance(var l.pos, l.source, l.start, l.stop)
+
+{ The tokens of the source, when the lexer is done, ending with the end of the input. }
+export function finished(l: Lexer, var d: Diagnostics): List[LexerToken]
+    let size := length(l.source)
+    let last := LexerToken(
+        kind: 0,
+        start: size,
+        stop: size,
+        line: l.pos.line,
+        column: l.pos.column,
+    )
+    add(var l.tokens, last)
+    if l.tables.indentation is Some(settings) then
+        return withIndentation(settings, l.source, l.tokens, var d)
+    return l.tokens
+
+{ The tokens of `source`, ending with the end of the input (kind 0). Characters that can't
+  start a token are skipped and reported to `d`, a run of them once. }
+export function tokenize(
+    tables: LexerTables,
+    source: List[Byte],
+    var d: Diagnostics,
+): List[LexerToken]
+    var l := lexer(tables, source)
+    while not isDone(l) do
+        _ := scan(var l)
+        finish(var l, var d)
+    return finished(l, var d)
+
+{ ----------------------------------------------------------------------- for hooks }
+
+{ Gives the matched token another end, at offset `stop`. An end at its start says that
+  nothing matches here, which is an error in the input. }
+export procedure setStop(var l: Lexer, stop: Integer)
+    requires stop >= l.start and stop <= length(l.source)
+    l.stop := stop
+
+{ Goes back to the first mode, whatever modes were entered since, as a language can want at
+  the end of a line. }
+export procedure leaveModes(var l: Lexer)
+    l.modes := [0]
+
+{ How many modes were entered and not left. }
+export function modeDepth(l: Lexer): Integer
+    return length(l.modes) - 1
+
+{ The last token that isn't hidden. }
+export function lastToken(l: Lexer): Option[LexerToken]
+    for i := length(l.tokens) - 1 downto 0 do
+        if not l.tokens[i].hidden then
+            return Some(l.tokens[i])
+    return None
+
+{ Whether `t` is a token of `kind`, of the grammar's enum. }
+export function isKind[T: Ordinal](t: LexerToken, kind: T): Boolean
+    return t.kind = Integer(kind)
+
+{ The byte at offset `at`, or 0 outside the source. }
+export function byteAt(l: Lexer, at: Integer): Byte
+    return if at >= 0 and at < length(l.source) then l.source[at] else Byte(0)

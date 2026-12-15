@@ -1,0 +1,17 @@
+// A small SQL, for tokens that no regular expression describes: strings between tags of
+// the writer's choice, as in `$body$ ... $body$`, and comments in comments. The lexer
+// matches how they start, and a hook finds where they end.
+grammar MiniSql;
+
+script    : (statement ';')* EOF ;
+statement : 'select' column (',' column)* ('from' table=ID)?     # select
+          | 'create' 'function' name=ID 'as' body=DOLLAR_STRING  # function
+          ;
+column    : '*' | value=(ID | INT | STRING | DOLLAR_STRING) ;
+
+ID            : [a-z_] [a-z0-9_]* ;
+INT           : [0-9]+ ;
+STRING        : '\'' (~['] | '\'\'')* '\'' ;
+DOLLAR_STRING : '$' ([a-z_] [a-z0-9_]*)? '$' @toSameTag ;
+COMMENT       : '/*' @toCommentEnd -> channel(HIDDEN) ;
+WS            : [ \t\r\n]+ -> skip ;

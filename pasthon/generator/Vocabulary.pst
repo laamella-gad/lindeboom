@@ -1,0 +1,184 @@
+unit Vocabulary
+
+{ The token kinds of a grammar, in the order of the generated enum: `EOF`, the literals in
+  parser rules, the lexer rules, then `tokens \{ }`.
+
+  A literal that is exactly the body of a lexer rule (`IF : 'if' ;`) is that rule's token
+  instead of one of its own, as in ANTLR. }
+
+uses GrammarModel, Identifiers, LindeboomDiagnostics from "../runtime", Strings
+
+type
+    export TokenSource = (EndOfInput, InParserRule, LexerRule, Declared)
+
+    export TokenInfo = record
+        { As in the grammar: `EOF`, `'if'`, `ID`. }
+        export name: String
+        { The enum member: `EOF`, `If`, `ID`. }
+        export member: String
+        export source: TokenSource
+        { The decoded literal, for one in a parser rule. }
+        export text: String := ""
+        { Its rule in the grammar, for a lexer rule. }
+        export rule: Integer := -1
+        { Where it is declared, or a literal first used. }
+        export pos: SourcePos
+
+    export TokenVocabulary = record
+        { By kind; 0 is `EOF`. }
+        export tokens: List[TokenInfo]
+        { The kinds of lexer rules and declared tokens. }
+        export byName: Map[String, Integer]
+        { The kinds of literals in parser rules. }
+        export byLiteral: Map[String, Integer]
+
+const
+    PunctuationNames = [
+        '!': "Bang",
+        '"': "DQuote",
+        '#': "Hash",
+        '$': "Dollar",
+        '%': "Percent",
+        '&': "Amp",
+        '\'': "Quote",
+        '(': "LParen",
+        ')': "RParen",
+        '*': "Star",
+        '+': "Plus",
+        ',': "Comma",
+        '-': "Minus",
+        '.': "Dot",
+        '/': "Slash",
+        ':': "Colon",
+        ';': "Semi",
+        '<': "Lt",
+        '=': "Eq",
+        '>': "Gt",
+        '?': "Question",
+        '@': "At",
+        '[': "LBracket",
+        '\\': "Backslash",
+        ']': "RBracket",
+        '^': "Caret",
+        '`': "Backtick",
+        '\{': "LBrace",
+        '|': "Pipe",
+        '}': "RBrace",
+        '~': "Tilde",
+    ]
+
+{ `text` as a literal in a grammar: `'if'`, `'\n'`, `'\''`. }
+export function quotedLiteral(text: String): String
+    var parts := ["'"]
+    for c in text do
+        let code := Integer(c)
+        let part := case c of
+            '\'': "\\'"
+            '\\': "\\\\"
+            '\n': "\\n"
+            '\r': "\\r"
+            '\t': "\\t"
+            else: if code < 32 or code = 127 then "\\u{upperCase(hexText(code, digits: 4))}" else "{c}"
+        add(var parts, part)
+    add(var parts, "'")
+    return join(parts)
+
+{ `if` -> `If`, `**` -> `StarStar`, `é` -> `U00E9`, `2x` -> `N2x`. }
+function literalName(text: String): String
+    var parts: List[String] := []
+    var inWord := false
+    for c in text do
+        let isWord := Integer(c) < 128 and (isLetterOrDigit(c) or c = '_')
+        if isWord then
+            let startsWithDigit := length(parts) = 0 and not isAsciiLetter(c)
+            if startsWithDigit then
+                add(var parts, "N")
+            add(var parts, if inWord then "{c}" else "{upperCase(c)}")
+        else
+            let code := upperCase(hexText(Integer(c), digits: 4))
+            add(var parts, getOr(PunctuationNames, c, default: "U{code}"))
+        inWord := isWord
+    return join(parts)
+
+{ The literal a lexer rule consists of, "" if it is anything more. }
+function onlyLiteral(r: Rule): String
+    if not r.isLexer or r.isFragment or length(r.alternatives) <> 1 then
+        return ""
+    let a := r.alternatives[0]
+    if length(a.commands) > 0 or length(elements(a)) <> 1 then
+        return ""
+    return case elements(a)[0].body of
+        Literal(text): text
+        else: ""
+
+procedure addToken(var v: TokenVocabulary, t: TokenInfo)
+    add(var v.tokens, t)
+
+{ Names of rules and declared tokens come first, so a literal that would clash with one
+  gets a number. }
+procedure nameMembers(var v: TokenVocabulary)
+    var used: Set[String] := []
+    for i := 0 to length(v.tokens) - 1 do
+        if v.tokens[i].source <> TokenSource.InParserRule then
+            v.tokens[i].member := memberName(v.tokens[i].name, var used)
+    for i := 0 to length(v.tokens) - 1 do
+        if v.tokens[i].source = TokenSource.InParserRule then
+            v.tokens[i].member := memberName(literalName(v.tokens[i].text), var used)
+
+export function vocabulary(g: Grammar): TokenVocabulary
+    var aliases: Map[String, String] := [:]  { the lexer rule of each literal that is one }
+    for r in g.rules do
+        let text := onlyLiteral(r)
+        if text <> "" and not (text in aliases) then
+            aliases[text] := r.name
+    var v := TokenVocabulary(tokens: [], byName: [:], byLiteral: [:])
+    addToken(var v, TokenInfo(
+        name: "EOF",
+        member: "",
+        source: TokenSource.EndOfInput,
+        pos: noPos(),
+    ))
+    for r in g.rules do
+        if not r.isLexer then
+            for a in r.alternatives do
+                for e in allExprs(a.body) do
+                    if e.body is Literal(text) then
+                        if not (text in aliases) and not (text in v.byLiteral) then
+                            v.byLiteral[text] := length(v.tokens)
+                            let t := TokenInfo(
+                                name: quotedLiteral(text),
+                                member: "",
+                                source: TokenSource.InParserRule,
+                                text: text,
+                                pos: e.pos,
+                            )
+                            addToken(var v, t)
+    for i := 0 to length(g.rules) - 1 do
+        let r := g.rules[i]
+        if r.isLexer and not r.isFragment then
+            v.byName[r.name] := length(v.tokens)
+            let t := TokenInfo(
+                name: r.name,
+                member: "",
+                source: TokenSource.LexerRule,
+                rule: i,
+                pos: r.pos,
+            )
+            addToken(var v, t)
+    for t in g.tokens do
+        v.byName[t.value] := length(v.tokens)
+        addToken(var v, TokenInfo(
+            name: t.value,
+            member: "",
+            source: TokenSource.Declared,
+            pos: t.pos,
+        ))
+    for text, name in aliases do
+        v.byLiteral[text] := v.byName[name]
+    nameMembers(var v)
+    return v
+
+test "names of literals"
+    assert literalName("if") = "If" and literalName("**") = "StarStar"
+    assert literalName("é") = "U00E9" and literalName("2x") = "N2x"
+    assert quotedLiteral("a'\n") = "'a\\'\\n'"

@@ -1,0 +1,679 @@
+unit LindeboomParser
+
+{ Parse trees, and what the parsers Lindeboom generates have in common.
+
+  A tree has one type of node: `kind` is the rule or the labelled alternative that made
+  it, `sons` are its parts in input order. The first kind is a token, the second an error
+  node: the tokens skipped where the parser recovered from a syntax error. `edge` is the
+  label of a node in its parent; the first label means there is none.
+
+  Recovery skips tokens until one can follow a rule being parsed; that rule then gives
+  what it has so far. No error is reported until a token has been matched since the last
+  one. A routine that matches part of a rule gives `None` after a syntax error, which its
+  callers pass on with `try` up to the routine of the rule. }
+
+uses LindeboomSets, LindeboomDiagnostics, LindeboomLexer, LindeboomPrediction, Strings
+
+type
+    { A node of a parse tree, with the grammar's enums of node kinds, labels and token
+      kinds. }
+    export ParseNode[K, L, T] = record
+        export kind: K
+        export edge: L
+        { The kind of the token, if the node is one. }
+        export token: T
+        export sons: List[ParseNode[K, L, T]]
+        start: Integer
+        stop: Integer
+        line: Integer
+        column: Integer
+        source: List[Byte]
+
+    export ParseResult[N] = record
+        { Has error nodes if there were syntax errors. }
+        export tree: N
+        export diagnostics: Diagnostics
+        { The tokens on the hidden channel, such as comments, which the tree leaves out. }
+        export hidden: List[LexerToken] := []
+
+    { The members of a grammar's enums, by their places. }
+    export TreeKinds[K, L, T] = record
+        export nodes: List[K]
+        export labels: List[L]
+        export tokens: List[T]
+
+    { The names of a grammar's enums as the grammar has them, by their places. }
+    export TreeNames = record
+        export nodes: List[String]
+        export labels: List[String]
+        export tokens: List[String]
+
+    { What a parser knows about its grammar. Rules are numbered as in `network`. }
+    { For recovery by lines: the kinds of the tokens that the indentation makes, and the
+      rules that always end with the end of a line or block, such as statements. }
+    export LineTokens = record
+        export newline: Integer
+        export indent: Integer
+        export dedent: Integer
+        export lineRules: KindSet
+
+    export ParserTables = record
+        export tokenNames: List[String]
+        export ruleNames: List[String]
+        { The tokens that can follow each rule. }
+        export follows: List[KindSet]
+        export network: Network
+        { If set, errors recover by lines: after an error in a statement, the rest of its
+          line and the block under it are skipped. }
+        export lines: Option[LineTokens] := None
+
+    export Parser[K, L, T] = record
+        tables: ParserTables
+        kinds: TreeKinds[K, L, T]
+        cache: ref PredictionCache
+        source: List[Byte]
+        { The tokens the parser sees, the end of the input last. }
+        tokens: List[LexerToken]
+        { With the hidden ones. }
+        allTokens: List[LexerToken]
+        at: Integer
+        errors: List[SyntaxError]
+        { The farthest token where a match failed, and the kinds expected there. }
+        failAt: Integer
+        failExpected: KindSet
+        { The rules being parsed, innermost last; where each goes on in the network when
+          it ends, and the precedence it was called with. }
+        rules: List[Integer]
+        returnStates: List[Integer]
+        precedences: List[Integer]
+        { An error was reported and no token matched since. }
+        recovering: Boolean
+        { The token of the last reported error. }
+        reportedAt: Integer
+        { The token where the last recovery stopped, and how many rules were being parsed. }
+        recoveredAt: Integer
+        recoveredDepth: Integer
+        { Predict in full context only: the second parse, after a syntax error. }
+        fullContext: Boolean
+
+    { Part of a rule matched. }
+    export Matched = record
+
+{ ----------------------------------------------------------------------- reading a tree }
+
+{ The first son with `label`. }
+export function son[K, L: Equatable, T](n: ParseNode[K, L, T], label: L): Option[ParseNode[K, L, T]]
+    for x in n.sons do
+        if x.edge = label then
+            return Some(x)
+    return None
+
+{ The son with `label`, where the grammar always has one. Panics if there is none, which
+  only happens in a tree with syntax errors. }
+export function theSon[K, L: Equatable + Printable, T](
+    n: ParseNode[K, L, T],
+    label: L,
+): ParseNode[K, L, T]
+    for x in n.sons do
+        if x.edge = label then
+            return x
+    assert false, "the node has no son labelled {label}"
+    return n
+
+{ All sons with `label`. }
+export function sonsWith[K, L: Equatable, T](
+    n: ParseNode[K, L, T],
+    label: L,
+): List[ParseNode[K, L, T]]
+    return for x in n.sons do if x.edge = label then x else continue
+
+{ Whether `n` is a token. }
+export function isToken[K: Ordinal, L, T](n: ParseNode[K, L, T]): Boolean
+    return Integer(n.kind) = 0
+
+{ Whether `n` is a token of `kind`. }
+export function isToken[K: Ordinal, L, T: Ordinal](n: ParseNode[K, L, T], kind: T): Boolean
+    return Integer(n.kind) = 0 and n.token = kind
+
+{ The first son that is a token of `kind`, for one without a label. }
+export function tokenSon[K: Ordinal, L, T: Ordinal](
+    n: ParseNode[K, L, T],
+    kind: T,
+): Option[ParseNode[K, L, T]]
+    for x in n.sons do
+        if isToken(x, kind) then
+            return Some(x)
+    return None
+
+{ Whether a son of `n` is a token of `kind`, for flags such as `'virtual'?`. }
+export function has[K: Ordinal, L, T: Ordinal](n: ParseNode[K, L, T], kind: T): Boolean
+    return isSome(tokenSon(n, kind))
+
+function firstToken[K: Ordinal, L, T](n: ParseNode[K, L, T]): Option[ParseNode[K, L, T]]
+    if isToken(n) then
+        return Some(n)
+    for x in n.sons do
+        if firstToken(x) is Some(t) then
+            return Some(t)
+    return None
+
+function lastToken[K: Ordinal, L, T](n: ParseNode[K, L, T]): Option[ParseNode[K, L, T]]
+    if isToken(n) then
+        return Some(n)
+    for i := length(n.sons) - 1 downto 0 do
+        if lastToken(n.sons[i]) is Some(t) then
+            return Some(t)
+    return None
+
+{ The source text of `n`, with what was skipped between its tokens; "" if it has none.
+  Bytes that aren't UTF-8 are U+FFFD in it. }
+export function text[K: Ordinal, L, T](n: ParseNode[K, L, T]): String
+    if firstToken(n) is Some(a) and lastToken(n) is Some(b) then
+        return textOf(n.source, a.start, b.stop)
+    return ""
+
+{ The byte offsets of the start of the first token of `n` and the end of the last, or -1 if
+  it has none. }
+export function startOf[K: Ordinal, L, T](n: ParseNode[K, L, T]): Integer
+    return if firstToken(n) is Some(t) then t.start else -1
+
+export function stopOf[K: Ordinal, L, T](n: ParseNode[K, L, T]): Integer
+    return if lastToken(n) is Some(t) then t.stop else -1
+
+{ The position of the first token of `n`; line 0 if it has none. }
+export function pos[K: Ordinal, L, T](n: ParseNode[K, L, T]): SourcePos
+    if firstToken(n) is Some(t) then
+        return SourcePos(line: t.line, column: t.column)
+    return SourcePos(line: 0, column: 0)
+
+{ ----------------------------------------------------------------------- printing a tree }
+
+{ `s` in double quotes, with escapes. }
+export function escaped(s: String): String
+    var parts := ["\""]
+    for c in s do
+        let code := Integer(c)
+        let part := case code of
+            7: "\\a"
+            8: "\\b"
+            9: "\\t"
+            10: "\\n"
+            11: "\\v"
+            12: "\\f"
+            13: "\\r"
+            27: "\\e"
+            34: "\\\""
+            39: "\\'"
+            92: "\\\\"
+            else: if code < 32 or code = 127 then "\\x{upperCase(hexText(code, digits: 2))}" else "{c}"
+        add(var parts, part)
+    add(var parts, "\"")
+    return join(parts)
+
+procedure addLines[K: Ordinal, L: Ordinal, T: Ordinal](
+    var parts: List[String],
+    n: ParseNode[K, L, T],
+    names: TreeNames,
+    prefix: String,
+)
+    if isToken(n) then
+        let name := names.tokens[Integer(n.token)]
+        let content := text(n)
+        add(var parts, name)
+        if not startsWith(name, prefix: "'") and content <> "" then
+            add(var parts, " {escaped(content)}")
+    else
+        add(var parts, names.nodes[Integer(n.kind)])
+    add(var parts, "\n")
+    for i := 0 to length(n.sons) - 1 do
+        let x := n.sons[i]
+        let isLast := i = length(n.sons) - 1
+        add(var parts, prefix)
+        add(var parts, if isLast then "└── " else "├── ")
+        if Integer(x.edge) <> 0 then
+            add(var parts, "{names.labels[Integer(x.edge)]}: ")
+        addLines(var parts, x, names, prefix: if isLast then "{prefix}    " else "{prefix}│   ")
+
+{ `n` as an indented tree, one node per line. }
+export function treeText[K: Ordinal, L: Ordinal, T: Ordinal](
+    n: ParseNode[K, L, T],
+    names: TreeNames,
+): String
+    var parts: List[String] := []
+    addLines(var parts, n, names, prefix: "")
+    return join(parts)
+
+{ ----------------------------------------------------------------------- messages }
+
+function describedKind(name: String): String
+    return if name = "EOF" then "end of input" else name
+
+{ The token found, for a message: its name, with its text unless the name says it (a
+  literal, the end of the input) or the text is only white space. }
+function describedFound(name: String, content: List[Byte]): String
+    if startsWith(name, prefix: "'") or name = "EOF" or all(iter(content), b => isSpace(b)) then
+        return describedKind(name)
+    return "{describedKind(name)} {quoted(content)}"
+
+function isSpace(b: Byte): Boolean
+    return b = 32 or (b >= 9 and b <= 13)
+
+function expectedMessage(expected: List[String], found: String): String
+    if length(expected) = 0 then
+        return "unexpected {found}"
+    var parts := ["expected "]
+    for i := 0 to length(expected) - 1 do
+        if i > 0 then
+            add(var parts, if i = length(expected) - 1 then " or " else ", ")
+        add(var parts, describedKind(expected[i]))
+    add(var parts, " but found {found}")
+    return join(parts)
+
+{ ----------------------------------------------------------------------- the parser }
+
+{ A parser for `tokens`, from `tokenize` on `source`. }
+export function parser[K, L, T](
+    tables: ParserTables,
+    kinds: TreeKinds[K, L, T],
+    cache: ref PredictionCache,
+    tokens: List[LexerToken],
+    source: List[Byte],
+): Parser[K, L, T]
+    return Parser(
+        tables: tables,
+        kinds: kinds,
+        cache: cache,
+        source: source,
+        tokens: for t in tokens do if t.hidden then continue else t,
+        allTokens: tokens,
+        at: 0,
+        errors: [],
+        failAt: -1,
+        failExpected: kindSet(),
+        rules: [],
+        returnStates: [],
+        precedences: [],
+        recovering: false,
+        reportedAt: -1,
+        recoveredAt: -1,
+        recoveredDepth: 0,
+        fullContext: false,
+    )
+
+{ The kind of the current token, by its place. }
+export function peek[K, L, T](p: Parser[K, L, T]): Integer
+    return p.tokens[p.at].kind
+
+{ The kind of the current token. }
+export function current[K, L, T](p: Parser[K, L, T]): T
+    return p.kinds.tokens[peek(p)]
+
+{ ----------------------------------------------------------------------- for hooks }
+
+function ahead[K, L, T](p: Parser[K, L, T], k: Integer): LexerToken
+    let i := p.at + k - 1
+    if i < 0 then
+        return LexerToken(kind: 0, start: 0, stop: 0, line: 0, column: 0)
+    return p.tokens[min(i, length(p.tokens) - 1)]
+
+{ The kind of token `k` ahead, where 1 is the current one, the next to match. 0 is the last
+  one matched. Before the first token and after the last one is the end of the input. }
+export function look[K, L, T](p: Parser[K, L, T], k: Integer): T
+    return p.kinds.tokens[ahead(p, k).kind]
+
+{ The text of token `k` ahead. }
+export function lookText[K, L, T](p: Parser[K, L, T], k: Integer): String
+    return text(ahead(p, k), p.source)
+
+{ Whether the current token comes right after the one before it, with nothing between. }
+export function isAdjacent[K, L, T](p: Parser[K, L, T]): Boolean
+    return ahead(p, 0).stop = ahead(p, 1).start
+
+{ Whether the current token is on a later line than the end of the one before it. }
+export function isOnNewLine[K, L, T](p: Parser[K, L, T]): Boolean
+    if p.at = 0 then
+        return true
+    for i := ahead(p, 0).stop to ahead(p, 1).start - 1 do
+        if p.source[i] = 10 then
+            return true
+    return false
+
+{ The hidden tokens between the current token and the one before it. }
+export function hiddenBefore[K, L, T](p: Parser[K, L, T]): List[LexerToken]
+    let stop := ahead(p, 1).start
+    var low := 0
+    var high := length(p.allTokens)
+    while low < high do
+        let middle := (low + high) div 2
+        if p.allTokens[middle].start < stop then
+            low := middle + 1
+        else
+            high := middle
+    var first := low
+    while first > 0 and p.allTokens[first - 1].hidden do
+        dec(var first)
+    return for i := first to low - 1 do p.allTokens[i]
+
+{ The source that is being parsed. }
+export function source[K, L, T](p: Parser[K, L, T]): List[Byte]
+    return p.source
+
+{ ----------------------------------------------------------------------- making nodes }
+
+{ A new node of `kind`. }
+export function node[K, L, T](p: Parser[K, L, T], kind: K): ParseNode[K, L, T]
+    return ParseNode(
+        kind: kind,
+        edge: p.kinds.labels[0],
+        token: p.kinds.tokens[0],
+        sons: [],
+        start: 0,
+        stop: 0,
+        line: 0,
+        column: 0,
+        source: p.source,
+    )
+
+{ A new error node. A rule whose alternatives have labels starts with one, until it knows
+  its alternative. }
+export function errorNode[K, L, T](p: Parser[K, L, T]): ParseNode[K, L, T]
+    return node(p, p.kinds.nodes[1])
+
+{ A new node for the current token. }
+function leaf[K, L, T](p: Parser[K, L, T]): ParseNode[K, L, T]
+    let t := p.tokens[p.at]
+    return ParseNode(
+        kind: p.kinds.nodes[0],
+        edge: p.kinds.labels[0],
+        token: p.kinds.tokens[t.kind],
+        sons: [],
+        start: t.start,
+        stop: t.stop,
+        line: t.line,
+        column: t.column,
+        source: p.source,
+    )
+
+{ Adds `son` to the sons of `n`. }
+export procedure attach[K, L, T](var n: ParseNode[K, L, T], son: ParseNode[K, L, T])
+    add(var n.sons, son)
+
+export procedure attach[K, L, T](var n: ParseNode[K, L, T], son: ParseNode[K, L, T], label: L)
+    son.edge := label
+    add(var n.sons, son)
+
+{ Makes `n` the first son of a new node of `kind`, for an operator that follows the
+  expression `n`. }
+export procedure wrap[K, L, T](p: Parser[K, L, T], var n: ParseNode[K, L, T], kind: K, label: L)
+    var outer := node(p, kind)
+    attach(var outer, son: n, label: label)
+    n := outer
+
+export procedure wrap[K, L, T](p: Parser[K, L, T], var n: ParseNode[K, L, T], kind: K)
+    wrap(p, var n, kind, p.kinds.labels[0])
+
+{ Notes that one of the `expected` kinds was needed, or could have gone on, at the current
+  token; if parsing fails there they are in the message. The error that is reported is the
+  one at the farthest token, which after prediction need not be the last one. }
+export procedure expect[K, L, T](var p: Parser[K, L, T], expected: KindSet)
+    expectAt(var p, p.at, expected)
+
+procedure expectAt[K, L, T](var p: Parser[K, L, T], at: Integer, expected: KindSet)
+    if at > p.failAt then
+        p.failAt := at
+        p.failExpected := expected
+    else if at = p.failAt then
+        include(var p.failExpected, other: expected)
+
+{ Reports the farthest failure, unless the parser is still recovering from an error there
+  or before. }
+procedure report[K, L, T](var p: Parser[K, L, T])
+    if not p.recovering and p.failAt > p.reportedAt then
+        let found := p.tokens[p.failAt]
+        var expected := for kind in p.failExpected do if kind <> 0 then kind else continue
+        if 0 in p.failExpected then
+            add(var expected, 0)
+        let content := for i := found.start to found.stop - 1 do p.source[i]
+        let message := expectedMessage(
+            for kind in expected do p.tables.tokenNames[kind],
+            found: describedFound(p.tables.tokenNames[found.kind], content),
+        )
+        let e := SyntaxError(
+            pos: SourcePos(line: found.line, column: found.column),
+            message: message,
+            hasToken: true,
+            found: found.kind,
+            text: fromBytes(content),
+            expected: expected,
+            rules: for r in p.rules do p.tables.ruleNames[r],
+        )
+        add(var p.errors, e)
+        p.reportedAt := p.failAt
+    p.recovering := true
+    p.failAt := -1
+    p.failExpected := kindSet()
+
+{ Fails to match one of the `expected` kinds at the current token, and reports it. The
+  rule recovers from it. }
+export function fail[K, L, T](var p: Parser[K, L, T], expected: KindSet): Option[Matched]
+    expect(var p, expected)
+    report(var p)
+    return None
+
+{ Adds the current token to `n` and moves past it. The end of the input is not added and
+  stays current. }
+procedure take[K, L, T](var p: Parser[K, L, T], var n: ParseNode[K, L, T], label: L)
+    if peek(p) <> 0 then
+        attach(var n, son: leaf(p), label: label)
+        inc(var p.at)
+    p.recovering := false
+
+{ Matches a token of `kind`, which `label` names in `n`. }
+export function match[K, L, T: Ordinal](
+    var p: Parser[K, L, T],
+    var n: ParseNode[K, L, T],
+    kind: T,
+    label: L,
+): Option[Matched]
+    if peek(p) <> Integer(kind) then
+        return fail(var p, kindSet([kind]))
+    take(var p, var n, label)
+    return Some(Matched)
+
+export function match[K, L, T: Ordinal](
+    var p: Parser[K, L, T],
+    var n: ParseNode[K, L, T],
+    kind: T,
+): Option[Matched]
+    return match(var p, var n, kind, p.kinds.labels[0])
+
+{ Matches a token of one of `kinds`. }
+export function matchAny[K, L, T](
+    var p: Parser[K, L, T],
+    var n: ParseNode[K, L, T],
+    kinds: KindSet,
+    label: L,
+): Option[Matched]
+    if not (peek(p) in kinds) then
+        return fail(var p, kinds)
+    take(var p, var n, label)
+    return Some(Matched)
+
+export function matchAny[K, L, T](
+    var p: Parser[K, L, T],
+    var n: ParseNode[K, L, T],
+    kinds: KindSet,
+): Option[Matched]
+    return matchAny(var p, var n, kinds, p.kinds.labels[0])
+
+{ Goes on if a predicate `holds`. }
+export function check[K, L, T](var p: Parser[K, L, T], holds: Boolean): Option[Matched]
+    return if holds then Some(Matched) else fail(var p, kindSet())
+
+{ The alternative that the input ahead selects for a decision of the network, at level
+  `precedence` of an expression rule, where the predicates in `failing` don't hold.
+  Without one, the error is reported. }
+export function predict[K, L, T](
+    var p: Parser[K, L, T],
+    decision: Integer,
+    precedence: Integer := 0,
+    failing: KindSet := kindSet(),
+): Option[Integer]
+    let prediction := predictAlternative(
+        p.tables.network,
+        p.cache,
+        p.tokens,
+        at: p.at,
+        decision: decision,
+        precedence: precedence,
+        returnStates: p.returnStates,
+        precedences: p.precedences,
+        fullContext: p.fullContext,
+        failing: failing,
+    )
+    case prediction of
+        Integer(alternative):
+            return Some(alternative)
+        NoAlternative(failure):
+            expectAt(var p, failure.at, failure.expected)
+            report(var p)
+            return None
+
+{ Starts parsing a rule. `returnState` is where its caller goes on in the network, or -1
+  for the start rule. }
+export procedure enter[K, L, T](
+    var p: Parser[K, L, T],
+    rule: Integer,
+    returnState: Integer,
+    precedence: Integer := 0,
+)
+    add(var p.rules, rule)
+    add(var p.returnStates, returnState)
+    add(var p.precedences, precedence)
+
+{ Ends the innermost rule. }
+export procedure leave[K, L, T](var p: Parser[K, L, T])
+    removeLast(var p.rules)
+    removeLast(var p.returnStates)
+    removeLast(var p.precedences)
+
+{ ----------------------------------------------------------------------- recovery }
+
+{ Whether the current token is the end of the input or can follow a rule being parsed.
+  With recovery by lines, what follows a rule that ends with a line is first on one. }
+function canFollow[K, L, T](p: Parser[K, L, T]): Boolean
+    let kind := peek(p)
+    if kind = 0 then
+        return true
+    for r in p.rules do
+        if kind in p.tables.follows[r] and (isAtLineStart(p) or not endsLine(p, r)) then
+            return true
+    return false
+
+function isAtLineStart[K, L, T](p: Parser[K, L, T]): Boolean
+    if p.tables.lines is Some(t) and p.at > 0 then
+        return p.tokens[p.at - 1].kind in [t.newline, t.indent, t.dedent]
+    return true
+
+function endsLine[K, L, T](p: Parser[K, L, T], rule: Integer): Boolean
+    if p.tables.lines is Some(t) then
+        return rule in t.lineRules
+    return false
+
+{ Skips the current token, and if that is an indent and errors recover by lines, the whole
+  block. }
+procedure skipPart[K, L, T](var p: Parser[K, L, T], var n: ParseNode[K, L, T])
+    var depth := 0
+    repeat
+        if p.tables.lines is Some(t) then
+            if peek(p) = t.indent then
+                inc(var depth)
+            else if peek(p) = t.dedent then
+                dec(var depth)
+        skip(var p, var n)
+    until depth <= 0 or peek(p) = 0
+
+{ Adds the current token to the error node `n` and moves past it. }
+procedure skip[K, L, T](var p: Parser[K, L, T], var n: ParseNode[K, L, T])
+    attach(var n, son: leaf(p))
+    inc(var p.at)
+
+{ After a syntax error in the innermost rule, whose node so far is `n`: skips tokens until
+  one that can follow a rule being parsed, into an error node in `n`, or into `n` if it is
+  still the error node the rule started with. }
+export procedure recover[K: Equatable, L, T](var p: Parser[K, L, T], var n: ParseNode[K, L, T])
+    var skipped := errorNode(p)
+    { recovering again where the last recovery stopped, in a rule at least as deep, would
+      not make progress }
+    if p.at = p.recoveredAt and length(p.rules) >= p.recoveredDepth and peek(p) <> 0 then
+        skip(var p, var skipped)
+    while not canFollow(p) do
+        skipPart(var p, var skipped)
+    p.recoveredAt := p.at
+    p.recoveredDepth := length(p.rules)
+    if n.kind = skipped.kind then
+        n := skipped
+    else
+        attach(var n, son: skipped)
+
+{ Whether a loop goes on whose body starts with `first` and that is followed by `follow`.
+  A token in neither is an error: tokens are skipped into an error node in `n` until one
+  that is, or that can follow a rule being parsed. The end of the input just ends the
+  loop, so `follow` need not have it. When the loop ends, `first` is expected at the
+  current token. }
+export function more[K, L, T](
+    var p: Parser[K, L, T],
+    var n: ParseNode[K, L, T],
+    first,
+    follow: KindSet,
+): Boolean
+    if peek(p) in first then
+        return true
+    expect(var p, first)
+    if peek(p) in follow or peek(p) = 0 then
+        return false
+    expect(var p, follow)
+    report(var p)
+    var skipped := errorNode(p)
+    while not (peek(p) in first or peek(p) in follow or canFollow(p)) do
+        skipPart(var p, var skipped)
+    attach(var n, son: skipped)
+    return peek(p) in first
+
+{ After the start rule: any input left is an error, and is skipped into an error node. }
+procedure skipRest[K, L, T](var p: Parser[K, L, T], var tree: ParseNode[K, L, T])
+    if peek(p) <> 0 then
+        expect(var p, kindSet([0]))
+        report(var p)
+        var skipped := errorNode(p)
+        while peek(p) <> 0 do
+            skip(var p, var skipped)
+        attach(var tree, son: skipped)
+
+{ After the start rule, whose node is `tree`: whether to parse again from the first token,
+  in full context. Local prediction can choose an alternative before full context would
+  see a syntax error, so with an error the parse is done again, as in ANTLR's two-stage
+  parsing, and the errors and recovery are those of full context. `p` is then ready for
+  it. }
+export function needsRetry[K, L, T](
+    var p: Parser[K, L, T],
+    var tree: ParseNode[K, L, T],
+): Boolean
+    skipRest(var p, var tree)
+    if length(p.errors) = 0 or p.fullContext then
+        return false
+    p := parser(p.tables, p.kinds, p.cache, p.allTokens, p.source)
+    p.fullContext := true
+    return true
+
+{ The result of the parse, with the syntax errors added to `d`. }
+export function finished[K, L, T](
+    var p: Parser[K, L, T],
+    var tree: ParseNode[K, L, T],
+    d: Diagnostics,
+): ParseResult[ParseNode[K, L, T]]
+    skipRest(var p, var tree)
+    for e in p.errors do
+        syntaxError(var d, e)
+    let hidden := for t in p.allTokens do if t.hidden then t else continue
+    return ParseResult(tree: tree, diagnostics: d, hidden: hidden)

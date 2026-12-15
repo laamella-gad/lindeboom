@@ -18,6 +18,11 @@ as plain Nim modules. The parser builds a parse tree that you walk with
 - A command-line tool checks grammars, generates code, and runs a grammar
   on input without generating anything.
 
+A second version, written in [Turbo Pasthon](https://github.com/matozoid/turbo_pasthon)
+and generating Pasthon, is in [`pasthon/`](pasthon/README.md). It gives the same trees
+and diagnostics, and also has lexer modes, predicates and hooks, which this one doesn't.
+This Nim version now gets only bug fixes.
+
 ## Contents
 
 - [Why](#why)

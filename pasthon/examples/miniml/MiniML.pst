@@ -1,0 +1,240 @@
+program MiniML
+
+{ MiniML: an eager, statically typed functional language, after plzoo's miniml:
+  https://github.com/andrejbauer/plzoo/tree/master/src/miniml
+
+    miniML> let fact =
+          >   fun f (n : int) : int is
+          >     if n = 0 then 1 else n * f (n-1) ;;
+    fact : int -> int = <fun>
+    miniML> fact 10 ;;
+    - : int = 3628800
+
+  With file arguments, it runs each file in turn. Without, it reads commands from standard
+  input. A command ends with `;;`. The parser is generated from
+  `examples/miniml/miniml.ldb`; expressions are checked and evaluated on its tree. }
+
+uses (
+    Env, Files, IO, LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime",
+    MiniMLParser, MiniMLTree, Strings, Terminal
+)
+
+type
+    IntType = record
+    BoolType = record
+    Arrow = record
+        parameter: Type
+        result: Type
+    Type = IntType | BoolType | Arrow
+
+    { A function and the variables where it was made, without itself. }
+    Closure = record
+        definition: MiniMLNode
+        variables: List[Binding]
+    Number = wrapper
+        value: Integer
+    Truth = wrapper
+        value: Boolean
+    Value = Number | Truth | Closure
+    Binding = record
+        name: String
+        value: Value
+
+    { What is wrong, and where. }
+    Failure = record
+        pos: SourcePos
+        message: String
+
+    Session = record
+        types: Map[String, Type]
+        { The last one with a name hides the ones before it. }
+        values: List[Binding]
+
+function failure[T](n: MiniMLNode, message: String): Result[T, Failure]
+    return Err(Failure(pos: pos(n), message: message))
+
+{ ----------------------------------------------------------------------- types }
+
+function typeText(t: Type): String
+    case t of
+        IntType: return "int"
+        BoolType: return "bool"
+        Arrow(a):
+            let parameter := typeText(a.parameter)
+            let isFunction := a.parameter is Arrow(_)
+            let first := if isFunction then "({parameter})" else parameter
+            return "{first} -> {typeText(a.result)}"
+
+{ The type that `n` writes. }
+function typeIn(n: MiniMLNode): Type
+    case n.kind of
+        TypeInt: return IntType
+        TypeBool: return BoolType
+        TypeArrow: return Arrow(parameter: typeIn(left(n)), result: typeIn(right(n)))
+        else: return typeIn(value(n))
+
+{ `n` without the parentheses around it. }
+function bare(n: MiniMLNode): MiniMLNode
+    while n.kind in [MiniMLNodeKind.Simple, MiniMLNodeKind.Paren] do
+        n := value(n)
+    return n
+
+function check(types: Map[String, Type], n: MiniMLNode, expected: Type): Result[Type, Failure]
+    let found := try typeOf(types, n)
+    if found = expected then
+        return Ok(found)
+    return failure(
+        bare(n),
+        "this expression has type {typeText(found)} but is used as if it has type {typeText(expected)}",
+    )
+
+function typeOf(types: Map[String, Type], whole: MiniMLNode): Result[Type, Failure]
+    let n := bare(whole)
+    case n.kind of
+        Var:
+            if get(types, text(n)) is Some(t) then
+                return Ok(t)
+            return failure(n, "unknown variable '{text(n)}'")
+        True, False:
+            return Ok(BoolType)
+        Times, Plus, Compare:
+            _ := try check(types, left(n), IntType)
+            _ := try check(types, right(n), IntType)
+            if n.kind = MiniMLNodeKind.Compare then
+                return Ok(BoolType)
+            return Ok(IntType)
+        If:
+            _ := try check(types, cond(n), BoolType)
+            let result := try typeOf(types, yes(n))
+            return check(types, no(n), result)
+        Fun:
+            let parameter := typeIn(argType(n))
+            let result := typeIn(resultType(n))
+            types[text(name(n))] := Arrow(parameter: parameter, result: result)
+            types[text(arg(n))] := parameter
+            _ := try check(types, body(n), result)
+            return Ok(Arrow(parameter: parameter, result: result))
+        Apply:
+            let t := try typeOf(types, left(n))
+            if t is Arrow(a) then
+                _ := try check(types, argument(n), a.parameter)
+                return Ok(a.result)
+            return failure(
+                bare(left(n)),
+                "this expression is used as a function but its type is {typeText(t)}",
+            )
+        else:
+            return Ok(IntType)
+
+{ ----------------------------------------------------------------------- values }
+
+function valueText(v: Value): String
+    case v of
+        Number(x): return "{x}"
+        Truth(x): return if x then "true" else "false"
+        Closure(_): return "<fun>"
+
+function number(n: MiniMLNode): Result[Value, Failure]
+    let text := if n.kind = MiniMLNodeKind.Negative then "-{text(value(n))}" else text(n)
+    if parseInteger(text) is Ok(x) then
+        return Ok(Number(x))
+    return failure(n, "integer literal {text} is too large")
+
+{ The result of operator `op`. }
+function applied(op: MiniMLTokenKind, a, b: Integer): Value
+    case op of
+        Star: return Number(a * b)
+        Plus: return Number(a + b)
+        Minus: return Number(a - b)
+        Eq: return Truth(a = b)
+        else: return Truth(a < b)
+
+procedure define(var values: List[Binding], name: String, value: Value)
+    add(var values, Binding(name: name, value: value))
+
+{ The value of an expression that has a type. }
+function valueOf(values: List[Binding], whole: MiniMLNode): Result[Value, Failure]
+    let n := bare(whole)
+    case n.kind of
+        Var:
+            for i := length(values) - 1 downto 0 do
+                if values[i].name = text(n) then
+                    return Ok(values[i].value)
+            return failure(n, "unknown variable '{text(n)}'")
+        True, False:
+            return Ok(Truth(n.kind = MiniMLNodeKind.True))
+        Times, Plus, Compare:
+            let a := try valueOf(values, left(n))
+            let b := try valueOf(values, right(n))
+            if a is Number(x) and b is Number(y) then
+                return Ok(applied(op(n).token, x, y))
+            return failure(n, "not numbers")
+        If:
+            if (try valueOf(values, cond(n))) is Truth(x) and x then
+                return valueOf(values, yes(n))
+            return valueOf(values, no(n))
+        Fun:
+            return Ok(Closure(definition: n, variables: values))
+        Apply:
+            let f := try valueOf(values, left(n))
+            let x := try valueOf(values, argument(n))
+            if f is Closure(c) then
+                var inner := c.variables
+                define(var inner, text(name(c.definition)), f)
+                define(var inner, text(arg(c.definition)), x)
+                return valueOf(inner, body(c.definition))
+            return failure(n, "not a function")
+        else:
+            return number(n)
+
+{ ----------------------------------------------------------------------- commands }
+
+{ Runs one command. The result is the line to print. }
+function run(var s: Session, command: MiniMLNode): Result[String, Failure]
+    let t := try typeOf(s.types, value(command))
+    let v := try valueOf(s.values, value(command))
+    var name := "-"
+    if command.kind = MiniMLNodeKind.Definition then
+        name := text(MiniMLTree.name(command))
+        s.types[name] := t
+        define(var s.values, name, v)
+    return Ok("{name} : {typeText(t)} = {valueText(v)}")
+
+{ Parses and runs the commands in `source`, up to the first error. }
+procedure execute(var s: Session, source, fileName: String)
+    let result := parseFile(source, fileName)
+    for d in sorted(result.diagnostics) do
+        writeln(toString(d))
+    if hasErrors(result.diagnostics) then
+        return
+    for command in commands(result.tree) do
+        case run(var s, command) of
+            Ok(line):
+                writeln(line)
+            Err(e):
+                writeln("Error: line {e.pos.line}, column {e.pos.column}: {e.message}")
+                return
+
+procedure readCommands(var s: Session)
+    let interactive := isTerminal(Stream.Input)
+    if interactive then
+        writeln("miniML -- programming languages zoo\nType Ctrl-D to exit")
+    var pending := ""
+    while true do
+        if interactive then
+            write(if pending = "" then "miniML> " else "      > ")
+        if readln() is Some(line) then
+            pending := "{pending}{line}\n"
+            if find(pending, sub: ";;") is Some(_) then
+                execute(var s, pending, fileName: "stdin")
+                pending := ""
+        else
+            break
+    if trim(pending) <> "" then
+        execute(var s, pending, fileName: "stdin")
+
+var session := Session(types: [:], values: [])
+for path in args() do
+    execute(var session, readAll(open(path).get()).get(), fileName: path)
+if length(args()) = 0 then
+    readCommands(var session)

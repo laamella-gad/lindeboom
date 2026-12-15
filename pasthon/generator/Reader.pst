@@ -1,0 +1,460 @@
+unit Reader
+
+{ Reads `.ldb` grammar files: runs the parser and turns its tree into a `Grammar`,
+  decoding literals and checking the settings, lexer commands and `<assoc>` that the
+  grammar of grammars leaves to plain names.
+
+  Every syntax error is reported, but after one there is no grammar; the other checks
+  report every problem they find. }
+
+uses (
+    GrammarModel, LdbParser, LdbTree, LindeboomDiagnostics from "../runtime",
+    LindeboomParser from "../runtime", Strings
+)
+
+const
+    ElementKinds = [
+        LdbNodeKind.IdElement,
+        LdbNodeKind.PlainElement,
+        LdbNodeKind.Predicate,
+        LdbNodeKind.Action,
+    ]
+
+type
+    { Where the reader is: the problems so far and the expressions made. }
+    State = record
+        d: Diagnostics
+        exprCount: Integer
+
+{ ----------------------------------------------------------------------- escapes }
+
+{ The characters of a string literal or character set, without its quotes or brackets and
+  with its escapes. }
+function inside(n: LdbNode): List[Char]
+    let all := collect(chars(text(n)))
+    return for i := 1 to length(all) - 2 do all[i]
+
+function textFrom(cs: List[Char]): String
+    return join(for c in cs do "{c}")
+
+function invalidEscape(var s: State, pos: SourcePos, c: Option[Char]): Integer
+    let shown := if c is Some(x) then "{x}" else ""
+    error(var s.d, pos, message: "invalid escape sequence '\\{shown}'")
+    return Integer(getOr(c, default: '\0'))
+
+{ Reads a hexadecimal escape after its `u`: four digits, or any in braces. }
+function unicodeEscape(var s: State, cs: List[Char], var at: Integer, pos: SourcePos): Integer
+    var digits: List[Char] := []
+    if at < length(cs) and cs[at] = '\{' then
+        inc(var at)
+        while at < length(cs) and cs[at] <> '}' do
+            add(var digits, cs[at])
+            inc(var at)
+        inc(var at)
+    else
+        while at < length(cs) and length(digits) < 4 and isHexDigit(cs[at]) do
+            add(var digits, cs[at])
+            inc(var at)
+    let hex := textFrom(digits)
+    if length(digits) >= 1 and length(digits) <= 6 and all(iter(digits), c => isHexDigit(c)) then
+        if parseInteger(hex, base: 16) is Ok(code) then
+            if code <= $10FFFF then
+                return code
+    error(var s.d, pos, message: "invalid unicode escape '\\u{hex}'")
+    return 0
+
+{ The code of the character at `at`, after which `at` is moved. It can be half of a
+  surrogate pair, which isn't a `Char`. }
+function readChar(
+    var s: State,
+    cs: List[Char],
+    var at: Integer,
+    pos: SourcePos,
+    inSet: Boolean,
+): Integer
+    inc(var at)
+    if cs[at - 1] <> '\\' then
+        return Integer(cs[at - 1])
+    if at >= length(cs) then
+        return invalidEscape(var s, pos, None)
+    let c := cs[at]
+    inc(var at)
+    case c of
+        'n': return Integer('\n')
+        'r': return Integer('\r')
+        't': return Integer('\t')
+        'b': return 8
+        'f': return 12
+        '\\', '\'', '"': return Integer(c)
+        ']', '[', '-':
+            return if inSet then Integer(c) else invalidEscape(var s, pos, Some(c))
+        'u': return unicodeEscape(var s, cs, var at, pos)
+        else: return invalidEscape(var s, pos, Some(c))
+
+function literalText(var s: State, n: LdbNode): String
+    let cs := inside(n)
+    var result: List[Char] := []
+    var at := 0
+    while at < length(cs) do
+        let code := readChar(var s, cs, var at, pos(n), inSet: false)
+        if code >= $D800 and code <= $DFFF then
+            error(var s.d, pos(n), message: "a surrogate is not a character")
+        else
+            add(var result, Char(code))
+    if length(result) = 0 then
+        error(var s.d, pos(n), message: "empty literal")
+    return textFrom(result)
+
+function setRanges(var s: State, n: LdbNode): List[CodeRange]
+    let cs := inside(n)
+    var result: List[CodeRange] := []
+    var at := 0
+    while at < length(cs) do
+        let low := readChar(var s, cs, var at, pos(n), inSet: true)
+        var high := low
+        if at + 1 < length(cs) and cs[at] = '-' then
+            inc(var at)
+            high := readChar(var s, cs, var at, pos(n), inSet: true)
+            if high < low then
+                error(var s.d, pos(n), message: "reversed range in character set [{textFrom(cs)}]")
+        add(var result, CodeRange(low: low, high: high))
+    if length(result) = 0 then
+        error(var s.d, pos(n), message: "empty character set")
+    return result
+
+function singleChar(var s: State, n: LdbNode): Integer
+    let text := literalText(var s, n)
+    if charCount(text) <> 1 then
+        let message := "range bound '{textFrom(inside(n))}' must be a single character"
+        error(var s.d, pos(n), message: message)
+    for c in text do
+        return Integer(c)
+    return 0
+
+{ ----------------------------------------------------------------------- settings }
+
+function readOptions(n: LdbNode): List[GrammarOption]
+    var result: List[GrammarOption] := []
+    for o in n.sons do
+        if o.kind = LdbNodeKind.Option and value(o) is Some(v) then
+            let quoted := v.token = LdbTokenKind.STRING
+            let option := GrammarOption(
+                pos: pos(name(o)),
+                name: text(name(o)),
+                value: if quoted then textFrom(inside(v)) else text(v),
+            )
+            add(var result, option)
+    return result
+
+function readTokenNames(n: LdbNode): List[Setting]
+    var result: List[Setting] := []
+    for x in n.sons do
+        if isToken(x, LdbTokenKind.ID) then
+            add(var result, Setting(pos: pos(x), value: text(x)))
+        else if x.kind = LdbNodeKind.TokenNames then
+            result := concat(result, readTokenNames(x))
+    return result
+
+procedure readSetting(var s: State, n: LdbNode, var setting: Setting)
+    let k := key(n)
+    if value(n) is Some(v) then
+        if setting.value <> "" then
+            error(var s.d, pos(k), message: "duplicate indentation setting '{text(k)}'")
+        else
+            setting := Setting(pos: pos(v), value: text(v))
+    else
+        error(var s.d, pos(k), message: "indentation setting '{text(k)}' takes a name")
+
+procedure readIndentation(var s: State, n: LdbNode, var g: Grammar)
+    let unset := Setting(pos: noPos(), value: "")
+    var block := IndentationBlock(
+        pos: pos(n),
+        newline: unset,
+        indent: unset,
+        dedent: unset,
+        tabs: unset,
+        brackets: [],
+        restart: [],
+    )
+    if g.indentation is Some(first) then
+        error(var s.d, pos(n), message: "duplicate 'indentation' block")
+        block := first
+        block.pos := pos(n)
+    for x in n.sons do
+        if x.kind = LdbNodeKind.Setting then
+            let k := key(x)
+            case text(k) of
+                "newline": readSetting(var s, x, var block.newline)
+                "indent": readSetting(var s, x, var block.indent)
+                "dedent": readSetting(var s, x, var block.dedent)
+                "tabs": readSetting(var s, x, var block.tabs)
+                "brackets":
+                    if isSome(value(x)) then
+                        let message := "'brackets' takes pairs of literals, as in '(' ')'"
+                        error(var s.d, pos(k), message: message)
+                    for b in x.sons do
+                        if b.kind = LdbNodeKind.Bracket then
+                            let start := literalText(var s, open(b))
+                            if close(b) is Some(c) then
+                                let stop := literalText(var s, c)
+                                let bracket := Bracket(pos: pos(open(b)), open: start, close: stop)
+                                add(var block.brackets, bracket)
+                            else
+                                let message := "expected the literal that closes {text(open(b))}"
+                                error(var s.d, pos(open(b)), message: message)
+                "restart":
+                    if isSome(value(x)) then
+                        let message := "'restart' takes literals, as in 'if', 'while'"
+                        error(var s.d, pos(k), message: message)
+                    for b in x.sons do
+                        if b.kind = LdbNodeKind.Bracket then
+                            if close(b) is Some(c) then
+                                error(var s.d, pos(c), message: "expected ',' between literals")
+                            let name := literalText(var s, open(b))
+                            let token := ModeToken(pos: pos(open(b)), name: name, isLiteral: true)
+                            add(var block.restart, token)
+                else:
+                    let known := "(expected newline, indent, dedent, brackets, restart or tabs)"
+                    let message := "unknown indentation setting '{text(k)}' {known}"
+                    error(var s.d, pos(k), message: message)
+    g.indentation := Some(block)
+
+function readModeItem(var s: State, n: LdbNode): ModeItem
+    let k := key(n)
+    var tokens: List[ModeToken] := []
+    for x in names(n) do
+        let isLiteral := x.token = LdbTokenKind.STRING
+        let name := if isLiteral then literalText(var s, x) else text(x)
+        add(var tokens, ModeToken(pos: pos(x), name: name, isLiteral: isLiteral))
+    var goal := ""
+    if target(n) is Some(x) then
+        goal := text(x)
+    let word := text(k)
+    if word <> "rules" and word <> "on" then
+        error(var s.d, pos(k), message: "expected 'rules' or 'on' but found '{word}'")
+    else if change(n) is Some(x) then
+        let action := text(x)
+        if word = "rules" then
+            error(var s.d, pos(x), message: "'rules' takes no '->'; use 'on'")
+        else if action <> "push" and action <> "pop" then
+            error(var s.d, pos(x), message: "expected 'push' or 'pop' but found '{action}'")
+        else if action = "push" and goal = "" then
+            error(var s.d, pos(x), message: "'push' needs a mode, as in 'push String'")
+        else if action = "pop" and goal <> "" then
+            error(var s.d, pos(x), message: "'pop' takes no mode; it goes back to the one before")
+    else if word = "on" then
+        error(var s.d, pos(k), message: "'on' needs '-> push MODE' or '-> pop'")
+    return ModeItem(pos: pos(n), isTransition: word = "on", tokens: tokens, target: goal)
+
+function readMode(var s: State, n: LdbNode): Mode
+    var items: List[ModeItem] := []
+    for x in n.sons do
+        if x.kind = LdbNodeKind.ModeItem then
+            add(var items, readModeItem(var s, x))
+    return Mode(pos: pos(n), name: text(name(n)), items: items)
+
+{ ----------------------------------------------------------------------- expressions }
+
+function expr(var s: State, pos: SourcePos, body: ExprBody): Expr
+    inc(var s.exprCount)
+    return Expr(id: s.exprCount - 1, pos: pos, label: "", body: body)
+
+{ The position of the first token at or after son `i` of `n`, for an alternative that may
+  be empty. }
+function posFrom(n: LdbNode, i: Integer): SourcePos
+    for k := i to length(n.sons) - 1 do
+        let p := pos(n.sons[k])
+        if p.line > 0 then
+            return p
+    return pos(n)
+
+function readPrimary(var s: State, n: LdbNode): Expr
+    let p := pos(n)
+    case n.kind of
+        Literal:
+            if length(n.sons) < 3 then
+                return expr(var s, p, Literal(text: literalText(var s, n.sons[0])))
+            let low := singleChar(var s, n.sons[0])
+            let high := singleChar(var s, n.sons[2])
+            if high < low then
+                let bounds := "'{textFrom(inside(n.sons[0]))}'..'{textFrom(inside(n.sons[2]))}'"
+                error(var s.d, p, message: "reversed range {bounds}")
+            let range := CodeRange(low: low, high: high)
+            return expr(var s, p, CharSet(ranges: [range], isRange: true))
+        CharSet:
+            let ranges := setRanges(var s, n.sons[0])
+            return expr(var s, p, CharSet(ranges: ranges, isRange: false))
+        Wildcard:
+            return expr(var s, p, Wildcard)
+        Not:
+            let inner := readAtom(var s, n.sons[1])
+            return expr(var s, p, Negation(inner: inner))
+        else:
+            var items: List[Expr] := []
+            for i := 0 to length(n.sons) - 1 do
+                if n.sons[i].kind = LdbNodeKind.SubAlt then
+                    add(var items, readSequence(var s, n.sons[i], pos: posFrom(n, i)))
+            if length(items) = 1 then
+                var only := items[0]
+                only.pos := p
+                return only
+            return expr(var s, p, Choice(items: items))
+
+function readAtom(var s: State, n: LdbNode): Expr
+    case n.kind of
+        Token:
+            let name := text(n)
+            if isLexerName(name) then
+                return expr(var s, pos(n), TokenRef(name: name))
+            return expr(var s, pos(n), RuleRef(name: name))
+        Atom:
+            return readAtom(var s, n.sons[0])
+        else:
+            return readPrimary(var s, n)
+
+function readElement(var s: State, n: LdbNode): Expr
+    if n.kind = LdbNodeKind.Predicate then
+        return expr(var s, pos(n), Predicate(name: text(hook(n))))
+    if n.kind = LdbNodeKind.Action then
+        return expr(var s, pos(n), Action(name: text(hook(n))))
+    let isLabelled := length(n.sons) > 1 and isToken(n.sons[1], LdbTokenKind.Eq)
+    var atom := readAtom(var s, n.sons[if isLabelled then 2 else 0])
+    if isLabelled then
+        atom.label := text(n.sons[0])
+    let suffix := n.sons[length(n.sons) - 1]
+    if suffix.kind <> LdbNodeKind.Suffix then
+        return atom
+    let greedy := isNone(lazy(suffix))
+    case op(suffix).token of
+        Question:
+            return expr(var s, atom.pos, Optional(inner: atom, greedy: greedy))
+        Star:
+            return expr(var s, atom.pos, Loop(inner: atom, greedy: greedy, once: false))
+        else:
+            return expr(var s, atom.pos, Loop(inner: atom, greedy: greedy, once: true))
+
+function readSequence(var s: State, n: LdbNode, pos: SourcePos): Expr
+    var items: List[Expr] := []
+    for x in n.sons do
+        if x.kind in ElementKinds then
+            add(var items, readElement(var s, x))
+    return expr(var s, pos, Sequence(items: items))
+
+{ ----------------------------------------------------------------------- rules }
+
+procedure readAssoc(var s: State, n: LdbNode, var a: Alternative)
+    a.hasAssoc := true
+    let k := key(n)
+    if text(k) <> "assoc" then
+        error(var s.d, pos(k), message: "expected 'assoc' but found '{text(k)}'")
+    if value(n) is Some(v) then
+        a.isRightAssoc := text(v) = "right"
+        if text(v) <> "left" and text(v) <> "right" then
+            let message := "expected 'left' or 'right' but found '{text(v)}'"
+            error(var s.d, pos(v), message: message)
+
+procedure readCommand(var s: State, n: LdbNode, var a: Alternative)
+    let command := text(name(n))
+    let at := pos(name(n))
+    var argument := ""
+    if arg(n) is Some(x) then
+        argument := text(x)
+    var kind := LexerCommandKind.Skip
+    case command of
+        "skip":
+            if argument <> "" then
+                error(var s.d, at, message: "lexer command 'skip' takes no argument")
+        "channel", "type":
+            kind := if command = "type" then LexerCommandKind.TokenType else LexerCommandKind.Channel
+            if argument = "" then
+                let example := "as in '{command}(NAME)'"
+                let message := "lexer command '{command}' needs an argument, {example}"
+                error(var s.d, at, message: message)
+        else:
+            let message := "unknown lexer command '{command}' (expected skip, channel or type)"
+            error(var s.d, at, message: message)
+            return
+    add(var a.commands, LexerCommand(pos: at, kind: kind, argument: argument))
+
+function readAlternative(var s: State, n: LdbNode, at: SourcePos): Alternative
+    let hasAssoc := length(n.sons) > 0 and n.sons[0].kind = LdbNodeKind.Assoc
+    let start := if hasAssoc then 1 else 0
+    let isEmpty := start = length(n.sons)
+    let body := readSequence(var s, n, pos: if isEmpty then at else posFrom(n, start))
+    var a := Alternative(
+        pos: at,
+        body: body,
+        label: "",
+        labelPos: noPos(),
+        hasAssoc: false,
+        isRightAssoc: false,
+        commands: [],
+    )
+    if hasAssoc then
+        readAssoc(var s, n.sons[0], var a)
+    if altLabel(n) is Some(x) then
+        a.label := text(x)
+        a.labelPos := pos(x)
+    for x in n.sons do
+        if x.kind = LdbNodeKind.Command then
+            readCommand(var s, x, var a)
+    return a
+
+function readRule(var s: State, n: LdbNode): Rule
+    var alternatives: List[Alternative] := []
+    for i := 0 to length(n.sons) - 1 do
+        let x := n.sons[i]
+        if x.kind = LdbNodeKind.RuleAlt then
+            { an empty alternative is where the `|` or `;` after it is }
+            let at := if pos(x).line > 0 then pos(x) else pos(n.sons[i + 1])
+            add(var alternatives, readAlternative(var s, x, at))
+    let ruleName := text(name(n))
+    return Rule(
+        pos: pos(n),
+        name: ruleName,
+        isLexer: isLexerName(ruleName),
+        isFragment: isToken(n.sons[0], LdbTokenKind.Fragment),
+        alternatives: alternatives,
+    )
+
+{ ----------------------------------------------------------------------- the file }
+
+{ Reads a `.ldb` source. Problems go to `d`; after a syntax error there is no grammar. }
+export function readGrammar(source: List[Byte], var d: Diagnostics): Option[Grammar]
+    let parsed := parseFile(source, fileName: d.fileName)
+    for x in parsed.diagnostics.items do
+        add(var d.items, x)
+    if hasErrors(parsed.diagnostics) then
+        return None
+    let tree := parsed.tree
+    var s := State(d: d, exprCount: 0)
+    var g := Grammar(
+        name: text(name(tree)),
+        pos: pos(name(tree)),
+        options: [],
+        tokens: [],
+        indentation: None,
+        modes: [],
+        rules: [],
+        exprCount: 0,
+    )
+    for x in tree.sons do
+        if x.kind = LdbNodeKind.TopLevel then
+            let part := x.sons[0]
+            case part.kind of
+                Options:
+                    g.options := concat(g.options, readOptions(part))
+                Tokens:
+                    for t in part.sons do
+                        g.tokens := concat(g.tokens, readTokenNames(t))
+                Indentation:
+                    readIndentation(var s, part, var g)
+                Modes:
+                    for m in part.sons do
+                        if m.kind = LdbNodeKind.Mode then
+                            add(var g.modes, readMode(var s, m))
+                else:
+                    add(var g.rules, readRule(var s, part))
+    g.exprCount := s.exprCount
+    d := s.d
+    return Some(g)

@@ -1,0 +1,99 @@
+program Pretty
+
+{ Reads JSON and prints it back, indented: `Pretty file.json`. Without a file, it reads
+  standard input. The parser is generated from `examples/json/json.ldb`. }
+
+uses (
+    Env, Files, IO, JsonParser, JsonTree, LindeboomDiagnostics from "../../runtime",
+    LindeboomParser from "../../runtime", Strings
+)
+
+{ The number that 4 hex digits from `start` on stand for. }
+function hexCode(literal: List[Char], start: Integer): Integer
+    let digits := join(for i := start to start + 3 do "{literal[i]}")
+    return parseInteger(digits, base: 16).get()
+
+{ The value of a JSON string literal, with its quotes. }
+function unescaped(literal: String): String
+    let chars := collect(iter(literal))
+    var parts: List[String] := []
+    var i := 1
+    while i < length(chars) - 1 do
+        if chars[i] <> '\\' then
+            add(var parts, "{chars[i]}")
+            inc(var i)
+            continue
+        let escape := chars[i + 1]
+        inc(var i, 2)
+        if escape <> 'u' then
+            let meaning := case escape of
+                'b': "\u{8}"
+                'f': "\u{C}"
+                'n': "\n"
+                'r': "\r"
+                't': "\t"
+                else: "{escape}"
+            add(var parts, meaning)
+            continue
+        var code := hexCode(chars, i)
+        inc(var i, 4)
+        { a surrogate pair is one character }
+        if code >= $D800 and code < $DC00 and chars[i] = '\\' and chars[i + 1] = 'u' then
+            let low := hexCode(chars, i + 2)
+            if low >= $DC00 and low < $E000 then
+                code := $10000 + ((code - $D800) shl 10) + (low - $DC00)
+                inc(var i, 6)
+        add(var parts, if code >= $D800 and code < $E000 then "\u{FFFD}" else "{Char(code)}")
+    return join(parts)
+
+{ `s` as a JSON string literal. }
+function jsonString(s: String): String
+    var parts := ["\""]
+    for c in s do
+        let part := case c of
+            '"': "\\\""
+            '\\': "\\\\"
+            '\n': "\\n"
+            '\r': "\\r"
+            '\t': "\\t"
+            else: if Integer(c) < 32 then "\\u{hexText(Integer(c), digits: 4)}" else "{c}"
+        add(var parts, part)
+    add(var parts, "\"")
+    return join(parts)
+
+procedure addItems(
+    var parts: List[String],
+    items: List[JsonNode],
+    open,
+    close: String,
+    indent: Integer,
+)
+    add(var parts, open)
+    for i := 0 to length(items) - 1 do
+        add(var parts, if i > 0 then ",\n" else "\n")
+        add(var parts, repeated("  ", indent + 1))
+        addPretty(var parts, items[i], indent + 1)
+    if length(items) > 0 then
+        add(var parts, "\n{repeated("  ", indent)}")
+    add(var parts, close)
+
+procedure addPretty(var parts: List[String], n: JsonNode, indent: Integer)
+    case n.kind of
+        Object: addItems(var parts, members(n), open: "\{", close: "}", indent: indent)
+        Array: addItems(var parts, elements(n), open: "[", close: "]", indent: indent)
+        Pair:
+            add(var parts, "{jsonString(unescaped(text(key(n))))}: ")
+            addPretty(var parts, value(n), indent)
+        String: add(var parts, jsonString(unescaped(text(n))))
+        Json: addPretty(var parts, n.sons[0], indent)
+        Number, True, False, Null, Token, Error: add(var parts, text(n))
+
+let path := if length(args()) > 0 then args()[0] else "/dev/stdin"
+let result := parseJson(readAll(open(path).get()).get(), fileName: path)
+for d in sorted(result.diagnostics) do
+    writelnErr(toString(d))
+if hasErrors(result.diagnostics) then
+    halt(1)
+var parts: List[String] := []
+addPretty(var parts, result.tree, 0)
+writeln(join(parts))

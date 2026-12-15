@@ -1,0 +1,166 @@
+unit PasthonHooks
+
+{ The hooks of pasthon.ldb. }
+
+uses LindeboomLexer from "../../runtime", LindeboomParser from "../../runtime", PasthonTree, Strings
+
+type
+    { What the header said. }
+    export FileKind = record
+        isUnit: Boolean
+
+export function initialState(): FileKind
+    return FileKind(isUnit: false)
+
+{ Whether the header says `unit`, after parsing. }
+export function isUnit(state: FileKind): Boolean
+    return state.isUnit
+
+{ ------------------------------------------------------------------------- lexer }
+
+{ The offset after the spaces from `at` on. }
+function afterSpaces(lexer: Lexer, at: Integer): Integer
+    while byteAt(lexer, at) = Byte(' ') do
+        inc(var at)
+    return at
+
+{ Whether the line ends at `at`. }
+function isLineEnd(lexer: Lexer, at: Integer): Boolean
+    return at >= length(lexer.source) or lexer.source[at] = Byte('\n')
+
+{ The offset after the comment whose text starts at `start`, or -1 if it isn't closed. }
+function commentEnd(lexer: Lexer, start: Integer): Integer
+    var depth := 1
+    for at := start to length(lexer.source) - 1 do
+        case Char(lexer.source[at]) of
+            '{':
+                inc(var depth)
+            '}':
+                dec(var depth)
+                if depth = 0 then
+                    return at + 1
+            else: pass
+    return -1
+
+{ Whether the next token is the brace of a comment that isn't closed. }
+export function isUnclosed(lexer: Lexer): Boolean
+    return byteAt(lexer, lexer.stop) = Byte('\{') and commentEnd(lexer, lexer.stop + 1) < 0
+
+{ Moves the end of a comment from its brace to the one that closes it. }
+export procedure toCommentEnd(var lexer: Lexer)
+    setStop(var lexer, commentEnd(lexer, lexer.stop))
+
+export procedure toEnd(var lexer: Lexer)
+    setStop(var lexer, length(lexer.source))
+
+{ An end marker, `{ end if }`, instead of a comment: first on its line but for comments, and
+  alone on it. }
+export function isMarker(lexer: Lexer): Boolean
+    if byteAt(lexer, lexer.stop) <> Byte('\{') then
+        return false
+    if lastToken(lexer) is Some(t) then
+        if not isKind(t, PasthonTokenKind.NEWLINE) then
+            return false
+    let opening := bytes("\{ end ")
+    for i := 0 to length(opening) - 1 do
+        if byteAt(lexer, lexer.stop + i) <> opening[i] then
+            return false
+    let start := lexer.stop + length(opening)
+    var stop := start
+    while isLetterOrDigit(Char(byteAt(lexer, stop))) do
+        inc(var stop)
+    let word := fromBytes(for i := start to stop - 1 do lexer.source[i])
+    if word in ["function", "procedure", "record", "trait"] then
+        if byteAt(lexer, stop) = Byte(' ') and isLetter(Char(byteAt(lexer, stop + 1))) then
+            inc(var stop)
+            while isLetterOrDigit(Char(byteAt(lexer, stop))) or byteAt(lexer, stop) = Byte('_') do
+                inc(var stop)
+    else if not (word in ["if", "while", "for", "case", "test", "defer", "external"]) then
+        return false
+    stop := afterSpaces(lexer, stop)
+    return byteAt(lexer, stop) = Byte('}') and isLineEnd(lexer, afterSpaces(lexer, stop + 1))
+
+{ The line with the opening `"""` is matched. Its end stays part of the text, where it can
+  belong to the closing one. A block that isn't closed, or with a line that starts left of
+  its closing `"""`, isn't one. }
+export procedure checkBlock(var lexer: Lexer)
+    setStop(var lexer, lexer.stop - 1)
+    var smallest := length(lexer.source)
+    var at := lexer.stop
+    while at < length(lexer.source) do
+        let text := afterSpaces(lexer, at + 1)
+        let indent := text - at - 1
+        let quote := Byte('"')
+        if byteAt(lexer, text) = quote and byteAt(lexer, text + 1) = quote and byteAt(lexer, text + 2) = quote then
+            if smallest < indent then
+                setStop(var lexer, lexer.start)
+            return
+        if not isLineEnd(lexer, text) then
+            smallest := min(smallest, indent)
+        at := text
+        while not isLineEnd(lexer, at) do
+            inc(var at)
+    setStop(var lexer, lexer.start)
+
+{ Strings and their placeholders end with the line. }
+export procedure endLine(var lexer: Lexer)
+    if modeDepth(lexer) > 0 then
+        leaveModes(var lexer)
+
+{ ------------------------------------------------------------------------ parser }
+
+export procedure startUnit(view: PasthonView, n: PasthonNode, var state: FileKind)
+    state.isUnit := true
+
+export function inUnit(view: PasthonView, state: FileKind): Boolean
+    return state.isUnit
+
+export function inProgram(view: PasthonView, state: FileKind): Boolean
+    return not state.isUnit
+
+{ Whether a header follows: only directives can come before it. Without one the rest of
+  the file is parsed as that of a program. }
+export function hasHeader(view: PasthonView, state: FileKind): Boolean
+    var k := 1
+    while true do
+        case look(view, k) of
+            Program, Unit: return true
+            EOF, INDENT, Uses, Type, Const, Function, Procedure, ColonEq: return false
+            else: inc(var k)
+    return false
+
+{ `from`, `name` and `operator` are words that programs can use as names. }
+export function isFrom(view: PasthonView, state: FileKind): Boolean
+    return lookText(view, 1) = "from"
+
+export function isName(view: PasthonView, state: FileKind): Boolean
+    return lookText(view, 1) = "name"
+
+export function isOperator(view: PasthonView, state: FileKind): Boolean
+    let next := look(view, 2)
+    let isRoutine := next = PasthonTokenKind.Function or next = PasthonTokenKind.Procedure
+    return isRoutine and lookText(view, 1) = "operator"
+
+{ A directive's name, or that of its unit. }
+export function isDirective(view: PasthonView, state: FileKind): Boolean
+    return not isOperator(view, state)
+
+{ `Some(x)`, as a label or after `is`, names a variant and its value: it isn't a call. }
+export function isVariant(view: PasthonView, state: FileKind): Boolean
+    return look(view, 2) = PasthonTokenKind.LParen and look(view, 1) = PasthonTokenKind.ID
+
+export function isValue(view: PasthonView, state: FileKind): Boolean
+    return not isVariant(view, state)
+
+{ An `else` belongs to the nearest `if`. }
+export function noElse(view: PasthonView, state: FileKind): Boolean
+    return look(view, 1) <> PasthonTokenKind.Else
+
+{ `not` right after an operator takes only the next operand: `x = not y`. }
+export function isOperand(view: PasthonView, state: FileKind): Boolean
+    return look(view, 0) in [
+        PasthonTokenKind.Eq, PasthonTokenKind.LtGt, PasthonTokenKind.Lt, PasthonTokenKind.LtEq,
+        PasthonTokenKind.Gt, PasthonTokenKind.GtEq, PasthonTokenKind.In, PasthonTokenKind.Plus,
+        PasthonTokenKind.Minus, PasthonTokenKind.Star, PasthonTokenKind.Slash, PasthonTokenKind.Div,
+        PasthonTokenKind.Mod, PasthonTokenKind.Shl, PasthonTokenKind.Shr, PasthonTokenKind.Try,
+    ]

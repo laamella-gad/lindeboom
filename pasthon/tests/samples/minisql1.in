@@ -1,0 +1,2 @@
+select $$a;b$$, $q$ it$$s $q$ from t;
+/* a /* b */ c */ create function f as $body$ x $q$ y $body$;

@@ -1,0 +1,39 @@
+unit OutputFiles
+
+{ Reading and writing the files of the command line tool. }
+
+uses Env, Files, Paths
+
+export function readBytes(path: String): Result[List[Byte], String]
+    let file := try open(path)
+    return readAllBytes(file)
+
+export function writeFile(path: String, text: String): Result[Integer, String]
+    let file := try create(path)
+    let count := try writeAll(file, text)
+    _ := try close(file)
+    return Ok(count)
+
+{ The path of directory `target` from directory `base`, both of which exist; from the root
+  if they have nothing else in common. }
+export function pathFrom(base: String, target: String): Result[String, String]
+    let there := try realPath(target)
+    let here := try realPath(base)
+    if take(iter(components(there)), 2).collect() <> take(iter(components(here)), 2).collect() then
+        return Ok(there)
+    return Ok(relativeTo(there, base: here).get())
+
+{ The directory of the runtime's units: next to the program, or in its repository. }
+export function ownRuntime(): Result[String, String]
+    let here := dirName(programPath())
+    for dir in ["{here}/runtime", "{here}/../pasthon/runtime"] do
+        if isDir(dir) then
+            return Ok(dir)
+    return Err("cannot find the runtime next to the program; use --runtime")
+
+{ Makes `path` and the directories above it that don't exist. }
+export function makeDirs(path: String): Result[Integer, String]
+    if path = "" or isDir(path) then
+        return Ok(0)
+    _ := try makeDirs(dirName(path))
+    return makeDir(path)

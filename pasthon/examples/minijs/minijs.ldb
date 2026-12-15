@@ -1,0 +1,49 @@
+// A small JavaScript, for what a plain grammar of it can't say: the expressions in
+// template literals (lexer modes), whether `/` starts a regular expression (a predicate in
+// the lexer), and where a line break ends a statement (predicates in the parser).
+grammar MiniJs;
+
+modes {
+  DEFAULT  : on '`' -> push Template;
+  Template : rules TEMPLATE_TEXT; on '`' -> pop; on '${' -> push Expr;
+  Expr     : rules DEFAULT; on '{' -> push Expr; on '}' -> pop;
+}
+
+file       : statement* EOF ;
+statement  : '{' statement* '}'                             # block
+           | key=('let' | 'const') name=ID ('=' expr)? end  # declare
+           | 'if' '(' expr ')' statement ('else' statement)?    # if
+           | 'return' (&isSameLine expr)? end               # return
+           | expr end                                       # expression
+           | ';'                                            # empty
+           ;
+end        : ';' | &canEndHere ;
+
+expr       : expr '.' name=ID                               # member
+           | expr '(' (expr (',' expr)*)? ')'               # call
+           | expr '[' expr ']'                              # index
+           | expr &isSameLine op=('++' | '--')              # postfix
+           | op=('++' | '--' | '-' | '!') expr              # prefix
+           | expr op=('*' | '/') expr                       # product
+           | expr op=('+' | '-') expr                       # sum
+           | expr op=('<' | '>' | '===') expr               # comparison
+           | <assoc=right> expr '=' expr                    # assign
+           | '(' expr ')'                                   # group
+           | '{' (property (',' property)*)? '}'            # object
+           | template                                       # text
+           | REGEX                                          # regex
+           | ID                                             # name
+           | NUMBER                                         # number
+           | STRING                                         # string
+           ;
+property   : name=ID ':' expr ;
+template   : '`' (TEMPLATE_TEXT | '${' expr '}')* '`' ;
+
+ID            : [a-zA-Z_$] [a-zA-Z0-9_$]* ;
+NUMBER        : [0-9]+ ('.' [0-9]+)? ;
+STRING        : '"' (~["\\\n] | '\\' .)* '"' ;
+REGEX         : &canStartRegex '/' (~[/\\\n*] | '\\' ~[\n]) (~[/\\\n] | '\\' ~[\n])* '/' [a-z]* ;
+TEMPLATE_TEXT : (~[`$\\] | '\\' .)+ | '$' ;
+WS            : [ \t\r\n]+ -> channel(HIDDEN) ;
+LINE_COMMENT  : '//' ~[\n]* -> channel(HIDDEN) ;
+COMMENT       : '/*' .*? '*/' -> channel(HIDDEN) ;

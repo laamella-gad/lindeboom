@@ -1,0 +1,195 @@
+unit Interpreter
+
+{ Parses input with a grammar directly, without generating code. It makes the same
+  decisions and builds the same tree as the generated parser. }
+
+uses (
+    Analysis, GrammarModel, LindeboomDiagnostics from "../runtime",
+    LindeboomLexer from "../runtime", LindeboomParser from "../runtime",
+    LindeboomPrediction from "../runtime", LindeboomSets from "../runtime"
+)
+
+type
+    export PlainNode = ParseNode[Integer, Integer, Integer]
+    P = Parser[Integer, Integer, Integer]
+
+export function treeNames(a: GrammarAnalysis): TreeNames
+    return TreeNames(
+        nodes: a.kinds,
+        labels: a.labels,
+        tokens: for t in a.v.tokens do t.name,
+    )
+
+export function parserTables(a: GrammarAnalysis): ParserTables
+    return ParserTables(
+        tokenNames: for t in a.v.tokens do t.name,
+        ruleNames: for r in a.rules do r.name,
+        follows: a.ruleFollow,
+        network: networkOf(a),
+        lines: lineTokens(a),
+    )
+
+{ The alternative that the current token selects. When it only follows them, what could
+  have started one is expected there too. }
+function chosen(a: GrammarAnalysis, var p: P, alternatives: List[Expr]): Option[Integer]
+    for i := 0 to length(alternatives) - 1 do
+        if peek(p) in selectors(a, alternatives[i]) then
+            let first := firstOfAny(a, alternatives)
+            if not (peek(p) in first) then
+                expect(var p, first)
+            return Some(i)
+    _ := fail(var p, expectedTokens(a, alternatives))
+    return None
+
+function choose(
+    a: GrammarAnalysis,
+    var p: P,
+    alternatives: List[Expr],
+    decision: Integer,
+): Option[Integer]
+    if needsPrediction(a, alternatives) then
+        return predict(var p, decision)
+    return chosen(a, var p, alternatives)
+
+{ The iterations of `*` or `+` after the first one. }
+function runLoop(
+    a: GrammarAnalysis,
+    var p: P,
+    var n: PlainNode,
+    e: Expr,
+    inner: Expr,
+    label: Integer,
+): Option[Matched]
+    let first := a.first[inner.id]
+    if isAmbiguous(a, e, inner) then
+        while true do
+            let choice := try predict(var p, a.decisionOf[e.id])
+            if choice <> 0 then
+                expect(var p, first)
+                return Some(Matched)
+            try run(a, var p, var n, inner, label)
+    while more(var p, var n, first, a.grammarFollow[e.id]) do
+        try run(a, var p, var n, inner, label)
+    return Some(Matched)
+
+function run(
+    a: GrammarAnalysis,
+    var p: P,
+    var n: PlainNode,
+    e: Expr,
+    outerLabel: Integer,
+): Option[Matched]
+    let label := if e.label <> "" then a.labelNumbers[e.label] else outerLabel
+    if isTokenSet(e) then
+        return matchAny(var p, var n, tokensOf(a, e), label)
+    case e.body of
+        Sequence(items):
+            for x in items do
+                try run(a, var p, var n, x, label)
+        Choice(items):
+            let k := try choose(a, var p, items, a.decisionOf[e.id])
+            return run(a, var p, var n, items[k], label)
+        Optional(x):
+            let first := a.first[x.inner.id]
+            if peek(p) in first then
+                if not isAmbiguous(a, e, inner: x.inner) then
+                    return run(a, var p, var n, x.inner, label)
+                let choice := try predict(var p, a.decisionOf[e.id])
+                if choice = 0 then
+                    return run(a, var p, var n, x.inner, label)
+            expect(var p, first)
+        Loop(x):
+            if x.once then
+                try run(a, var p, var n, x.inner, label)
+            return runLoop(a, var p, var n, e, inner: x.inner, label: label)
+        RuleRef(name):
+            let r := a.ruleNumbers[name]
+            let son := runRule(
+                a,
+                var p,
+                r,
+                level: a.operandLevel[e.id],
+                returnState: a.returnState[e.id],
+            )
+            attach(var n, son: son, label: label)
+        { this can't run hooks; the command line tool doesn't use it for a grammar with them }
+        Predicate(_): pass
+        Action(_): pass
+        else:
+            return match(var p, var n, tokenKind(a, e), label)
+    return Some(Matched)
+
+{ An operator, alternative `k` of rule `r`, after the expression `n`. }
+function extend(
+    a: GrammarAnalysis,
+    var p: P,
+    var n: PlainNode,
+    r: Integer,
+    k: Integer,
+): Option[Matched]
+    let items := elements(a.rules[r].alternatives[k])
+    let label := if items[0].label <> "" then a.labelNumbers[items[0].label] else 0
+    wrap(p, var n, a.alternativeKinds[r][k], label: label)
+    for x in skip(iter(items), 1) do
+        try run(a, var p, var n, x, 0)
+    return Some(Matched)
+
+function runBody(
+    a: GrammarAnalysis,
+    var p: P,
+    var n: PlainNode,
+    r: Integer,
+    level: Integer,
+): Option[Matched]
+    let alternatives := a.rules[r].alternatives
+    let starts := heads(a, r)
+    var k := starts[0]
+    if length(starts) > 1 then
+        let bodies := for i in starts do alternatives[i].body
+        let choice := try choose(a, var p, bodies, a.ruleDecision[r])
+        k := starts[choice]
+    n.kind := a.alternativeKinds[r][k]
+    try run(a, var p, var n, alternatives[k].body, 0)
+    if a.isExpressionRule[r] then
+        while true do
+            let choice := try predict(var p, a.loopDecision[r], precedence: level)
+            if choice = LoopExit then
+                break
+            try extend(a, var p, var n, r, k: choice)
+    return Some(Matched)
+
+function runRule(
+    a: GrammarAnalysis,
+    var p: P,
+    r: Integer,
+    level: Integer,
+    returnState: Integer,
+): PlainNode
+    let hasLabels := a.rules[r].alternatives[0].label <> ""
+    var n := if hasLabels then errorNode(p) else node(p, a.alternativeKinds[r][0])
+    enter(var p, r, returnState: returnState, precedence: level)
+    if isNone(runBody(a, var p, var n, r, level: level)) then
+        recover(var p, var n)
+    leave(var p)
+    return n
+
+{ Parses `tokens`, from `tokenize` on `source`, with rule `rule`, which must be followed
+  by the end of the input. The result has the diagnostics in `d` too. }
+export function interpret(
+    a: GrammarAnalysis,
+    tokens: List[LexerToken],
+    source: List[Byte],
+    rule: Integer,
+    d: Diagnostics,
+    cache: ref PredictionCache := predictionCache(),
+): ParseResult[PlainNode]
+    let kinds := TreeKinds(
+        nodes: for i := 0 to length(a.kinds) - 1 do i,
+        labels: for i := 0 to length(a.labels) - 1 do i,
+        tokens: for i := 0 to length(a.v.tokens) - 1 do i,
+    )
+    var p := parser(parserTables(a), kinds, cache, tokens, source)
+    var tree := runRule(a, var p, rule, level: 0, returnState: -1)
+    if needsRetry(var p, var tree) then
+        tree := runRule(a, var p, rule, level: 0, returnState: -1)
+    return finished(var p, var tree, d)

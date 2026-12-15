@@ -1,0 +1,76 @@
+program CalcVar
+
+{ An integer calculator with variables and an interactive shell, after plzoo's calc_var:
+
+    calc_var> x=10
+    calc_var> 3 * x + 7
+    37
+    calc_var> x / 0
+    Error: division by zero
+
+  It reads one command per line; the prompt is shown only when the input is a terminal.
+  The parser is generated from `examples/calc_var/calc_var.ldb`. }
+
+uses (
+    CalcVarParser, CalcVarTree, IO, LindeboomDiagnostics from "../../runtime",
+    LindeboomParser from "../../runtime", Strings, Terminal
+)
+
+type
+    Variables = Map[String, Integer]
+
+function value(n: CalcVarNode, variables: Variables): Result[Integer, String]
+    case n.kind of
+        Variable:
+            if get(variables, text(n)) is Some(x) then
+                return Ok(x)
+            return Err("unknown variable {text(n)}")
+        Numeral:
+            if parseInteger(text(n)) is Ok(x) then
+                return Ok(x)
+            return Err("numeral {text(n)} is too large")
+        Negate:
+            return Ok(-(try value(operand(n), variables)))
+        Times, Plus:
+            let a := try value(left(n), variables)
+            let b := try value(right(n), variables)
+            case op(n).token of
+                Star: return Ok(a * b)
+                Plus: return Ok(a + b)
+                Minus: return Ok(a - b)
+                else: return if b = 0 then Err("division by zero") else Ok(a div b)
+        Paren:
+            return value(n.sons[1], variables)
+        Definition, Evaluation, Token, Error:
+            return value(CalcVarTree.value(n), variables)
+
+{ Runs one command and prints the value of an expression, nothing for a definition, or the
+  errors. }
+procedure execute(var variables: Variables, command: String)
+    let result := parseToplevel(command)
+    if hasErrors(result.diagnostics) then
+        for d in sorted(result.diagnostics) do
+            writeln("Error: column {d.pos.column}: {d.message}")
+        return
+    let n := result.tree
+    case value(n, variables) of
+        Ok(x):
+            if n.kind = CalcVarNodeKind.Definition then
+                variables[text(name(n))] := x
+            else
+                writeln("{x}")
+        Err(message):
+            writeln("Error: {message}")
+
+let interactive := isTerminal(Stream.Input)
+if interactive then
+    writeln("calc_var -- programming languages zoo\nType Ctrl-D to exit")
+var variables: Variables := [:]
+while true do
+    if interactive then
+        write("calc_var> ")
+    if readln() is Some(line) then
+        if trim(line) <> "" then
+            execute(var variables, line)
+    else
+        break

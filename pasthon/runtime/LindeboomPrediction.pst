@@ -1,0 +1,861 @@
+unit LindeboomPrediction
+
+{ Adaptive prediction, ALL(*) as in ANTLR 4: which alternative the input ahead selects,
+  found by following all of them in parallel through a network of states (an ATN) built
+  from the grammar. Prediction first looks only at the rules it can see from the choice
+  (SLL), which is cached in a DFA, and uses the rules being parsed (full context) only
+  when that leaves more than one alternative. Ambiguous input takes the first one. }
+
+uses LindeboomSets, LindeboomLexer
+
+const
+    { The alternative an expression rule's operator loop predicts to stop. }
+    export LoopExit = 65535
+
+type
+    export AtnEdgeKind = (Epsilon, Tokens, Call, Predicate, Action)
+
+    { `Epsilon` needs no input; `precedence`, if not -1, is the highest precedence level it
+      can be taken at. `Tokens` matches one of `tokens`. `Call` runs `rule`, at level
+      `precedence`, and goes on at `target`. `Predicate` needs no input either, but
+      predicate number `rule` has to hold; `Action` is where the parser runs a hook. }
+    export AtnEdge = record
+        export kind: AtnEdgeKind
+        export target: Integer
+        export precedence: Integer := -1
+        export rule: Integer := -1
+        export tokens: KindSet
+
+    export AtnDecision = record
+        export state: Integer
+        export rule: Integer
+        { The state where each alternative starts. }
+        export alternatives: List[Integer]
+        { The alternatives' numbers; empty if they are 0, 1, 2... }
+        export numbers: List[Integer]
+        { The highest level each can be taken at, or -1; empty if there is none. }
+        export levels: List[Integer]
+
+    export AtnRule = record
+        export start: Integer
+        export stop: Integer
+
+    FollowState = record
+        state: Integer
+        { The call has precedence 0. }
+        outermost: Boolean
+
+    { The network of a grammar. }
+    export Network = record
+        export states: List[List[AtnEdge]]
+        export decisions: List[AtnDecision]
+        export rules: List[AtnRule]
+        { The rule whose stop state each state is, or -1. }
+        stopRules: List[Integer]
+        { Where each rule's calls go on. }
+        follows: List[List[FollowState]]
+
+    { A thread of a prediction. `suppressed` exempts it from `withoutRivalExits`. One that
+      is `blind` went past a token or an action, after which predicates aren't asked
+      anymore: what they look at isn't there yet. State -1 is after the end of the start
+      rule. }
+    Config = record
+        state: Integer
+        alternative: Integer
+        precedence: Integer
+        suppressed: Boolean
+        blind: Boolean
+        stack: Integer
+
+    Frame = record
+        returnState: Integer
+        parent: Integer
+        precedence: Integer
+
+    { Call stacks of configurations, as in ANTLR's merged contexts: a stack is an interned
+      set of frames (0 is the bottom), so configurations that differ only in their callers
+      share one entry. A set has at most one frame per return state and precedence, whose
+      parent is the union of the callers below it, so equal sets of stacks have the same
+      number. }
+    Stacks = record
+        frames: List[Frame]
+        frameNumbers: Map[Frame, Integer]
+        sets: List[List[Integer]]
+        setNumbers: Map[List[Integer], Integer]
+        unions: Map[Pair[Integer, Integer], Integer]
+        { Configurations processed with these stacks. }
+        work: Integer
+        { A closure went below the bottom of the stack: past the end of the rule of the
+          decision, to what can follow it. }
+        leftRule: Boolean
+
+    { A decision at a precedence level, with the predicates that don't hold there. }
+    StartKey = record
+        decision: Integer
+        precedence: Integer
+        failing: KindSet
+
+    DfaKey = record
+        decision: Integer
+        precedence: Integer
+        { Sorted. }
+        configs: List[Config]
+
+    { A closed set of configurations. A resolved state needs no more lookahead: `result`
+      is its alternative, or `None` when full context must decide. }
+    DfaState = record
+        configs: List[Config]
+        next: Map[Integer, Integer]
+        { The kinds of the edges whose closure left the rule of the decision. }
+        leaving: Set[Integer]
+        result: Option[Integer]
+        resolved: Boolean
+
+    { What local prediction has worked out. It can be kept and used again for other
+      input with the same grammar. }
+    export PredictionCache = record
+        numbers: Map[DfaKey, Integer]
+        starts: Map[StartKey, Integer]
+        { The start states whose closure left the rule of the decision. }
+        leavingStarts: Set[StartKey]
+        states: List[DfaState]
+        stacks: ref Stacks
+        fullContextCount: Integer
+        fullContextOnly: Boolean
+
+    { What full context predicted: the alternative, or the token where no alternative
+      matches and the kinds that could have come there. }
+    export NoAlternative = record
+        export at: Integer
+        export expected: KindSet
+
+    export Prediction = Integer | NoAlternative
+
+{ ----------------------------------------------------------------------- the network }
+
+export function network(
+    states: List[List[AtnEdge]],
+    decisions: List[AtnDecision],
+    rules: List[AtnRule],
+): Network
+    var stopRules := for _ in states do -1
+    for i := 0 to length(rules) - 1 do
+        if rules[i].start <> rules[i].stop then
+            stopRules[rules[i].stop] := i
+    let none: List[FollowState] := []
+    var follows := for _ in rules do none
+    for edges in states do
+        for edge in edges do
+            let follow := FollowState(state: edge.target, outermost: edge.precedence = 0)
+            if edge.kind = AtnEdgeKind.Call and not (follow in follows[edge.rule]) then
+                add(var follows[edge.rule], follow)
+    return Network(
+        states: states,
+        decisions: decisions,
+        rules: rules,
+        stopRules: stopRules,
+        follows: follows,
+    )
+
+{ A network as numbers, as generated parsers have it. For each state: the number of its
+  edges, then for each edge its kind, its target, and for `Epsilon` the precedence, for
+  `Tokens` how many and which, for `Call` the rule and the precedence, for `Predicate`
+  its number. For each decision:
+  its state and rule, then its alternatives, numbers and levels, each list after its
+  length. For each rule: start and stop. }
+export function encodedStates(net: Network): List[Integer]
+    var xs: List[Integer] := []
+    for edges in net.states do
+        add(var xs, length(edges))
+        for edge in edges do
+            add(var xs, Integer(edge.kind))
+            add(var xs, edge.target)
+            case edge.kind of
+                Epsilon:
+                    add(var xs, edge.precedence)
+                Tokens:
+                    addList(var xs, items: collect(iter(edge.tokens)))
+                Call:
+                    add(var xs, edge.rule)
+                    add(var xs, edge.precedence)
+                Predicate:
+                    add(var xs, edge.rule)
+                Action: pass
+    return xs
+
+export function encodedDecisions(net: Network): List[Integer]
+    var xs: List[Integer] := []
+    for d in net.decisions do
+        add(var xs, d.state)
+        add(var xs, d.rule)
+        addList(var xs, items: d.alternatives)
+        addList(var xs, items: d.numbers)
+        addList(var xs, items: d.levels)
+    return xs
+
+export function encodedRules(net: Network): List[Integer]
+    var xs: List[Integer] := []
+    for r in net.rules do
+        add(var xs, r.start)
+        add(var xs, r.stop)
+    return xs
+
+procedure addList(var xs: List[Integer], items: List[Integer])
+    add(var xs, length(items))
+    for x in items do
+        add(var xs, x)
+
+function readNumber(xs: List[Integer], var at: Integer): Integer
+    inc(var at)
+    return xs[at - 1]
+
+function readList(xs: List[Integer], var at: Integer): List[Integer]
+    let count := readNumber(xs, var at)
+    at := at + count
+    return for i := at - count to at - 1 do xs[i]
+
+function readEdge(xs: List[Integer], var at: Integer): AtnEdge
+    let kind := AtnEdgeKind(readNumber(xs, var at))
+    var edge := AtnEdge(kind: kind, target: readNumber(xs, var at), tokens: kindSet())
+    case kind of
+        Epsilon:
+            edge.precedence := readNumber(xs, var at)
+        Tokens:
+            edge.tokens := kindSet(readList(xs, var at))
+        Call:
+            edge.rule := readNumber(xs, var at)
+            edge.precedence := readNumber(xs, var at)
+        Predicate:
+            edge.rule := readNumber(xs, var at)
+        Action: pass
+    return edge
+
+{ The network that `encodedStates`, `encodedDecisions` and `encodedRules` wrote. }
+export function decodedNetwork(states, decisions, rules: List[Integer]): Network
+    var at := 0
+    var edgeLists: List[List[AtnEdge]] := []
+    while at < length(states) do
+        var edges: List[AtnEdge] := []
+        for i := 1 to readNumber(states, var at) do
+            add(var edges, readEdge(states, var at))
+        add(var edgeLists, edges)
+    at := 0
+    var choices: List[AtnDecision] := []
+    while at < length(decisions) do
+        let state := readNumber(decisions, var at)
+        let rule := readNumber(decisions, var at)
+        let alternatives := readList(decisions, var at)
+        let numbers := readList(decisions, var at)
+        let d := AtnDecision(
+            state: state,
+            rule: rule,
+            alternatives: alternatives,
+            numbers: numbers,
+            levels: readList(decisions, var at),
+        )
+        add(var choices, d)
+    let ranges := (
+        for i := 0 to length(rules) div 2 - 1
+        do AtnRule(start: rules[2 * i], stop: rules[2 * i + 1])
+    )
+    return network(edgeLists, choices, ranges)
+
+{ ----------------------------------------------------------------------- call stacks }
+
+function stacks(): ref Stacks
+    return new(Stacks(
+        frames: [],
+        frameNumbers: [:],
+        sets: [],
+        setNumbers: [:],
+        unions: [:],
+        work: 0,
+        leftRule: false,
+    ))
+
+{ The number, from 1, of a frame. }
+function push(s: ref Stacks, returnState, parent, precedence: Integer): Integer
+    let frame := Frame(returnState: returnState, parent: parent, precedence: precedence)
+    if get(s.frameNumbers, frame) is Some(n) then
+        return n
+    add(var s.frames, frame)
+    s.frameNumbers[frame] := length(s.frames)
+    return length(s.frames)
+
+{ The number, from 1, of the stack made of the sorted `frames`. }
+function intern(s: ref Stacks, frames: List[Integer]): Integer
+    if get(s.setNumbers, frames) is Some(n) then
+        return n
+    add(var s.sets, frames)
+    s.setNumbers[frames] := length(s.sets)
+    return length(s.sets)
+
+function bottom(s: ref Stacks): Integer
+    return intern(s, [0])
+
+{ Frames with the same return state and precedence become one over the union of their
+  parents, as ANTLR merges contexts. }
+function union(s: ref Stacks, a, b: Integer): Integer
+    if a = b then
+        return a
+    let pair := Pair(first: min(a, b), second: max(a, b))
+    if get(s.unions, pair) is Some(n) then
+        return n
+    var parents: Map[Pair[Integer, Integer], Integer] := [:]
+    var merged: List[Integer] := []
+    for number in concat(s.sets[a - 1], s.sets[b - 1]) do
+        if number = 0 then
+            if not (0 in merged) then
+                add(var merged, 0)
+        else
+            let frame := s.frames[number - 1]
+            let top := Pair(first: frame.returnState, second: frame.precedence)
+            if get(parents, top) is Some(p) then
+                parents[top] := union(s, p, frame.parent)
+            else
+                parents[top] := frame.parent
+    for top, parent in parents do
+        add(var merged, push(s, top.first, parent, top.second))
+    sort(var merged)
+    let result := intern(s, merged)
+    s.unions[pair] := result
+    return result
+
+{ ----------------------------------------------------------------------- closure }
+
+{ All of a configuration but its stack in one number, which orders them by state, then
+  alternative, then precedence. }
+function keyOf(c: Config): Integer
+    let flags := (if c.blind then 2 else 0) or (if c.suppressed then 1 else 0)
+    let low := (c.precedence shl 2) or flags
+    return ((c.state + 1) shl 30) or (c.alternative shl 14) or low
+
+function configOf(key: Integer, stack: Integer): Config
+    return Config(
+        state: (key shr 30) - 1,
+        alternative: (key shr 14) and $FFFF,
+        precedence: (key shr 2) and $FFF,
+        suppressed: (key and 1) = 1,
+        blind: (key and 2) = 2,
+        stack: stack,
+    )
+
+{ Adds to `queue` where `c`, in the stop state of `rule`, goes on: at its callers, or
+  after the end of the start rule. With `local`, the callers below the bottom of the
+  stack aren't known, so there it also goes on after every call of the rule, at any
+  precedence. }
+procedure leaveRule(
+    net: Network,
+    c: Config,
+    rule: Integer,
+    local: Boolean,
+    loopRule: Integer,
+    s: ref Stacks,
+    var queue: List[Config],
+)
+    for number in s.sets[c.stack - 1] do
+        if number > 0 then
+            let frame := s.frames[number - 1]
+            let next := Config(
+                state: frame.returnState,
+                alternative: c.alternative,
+                precedence: frame.precedence,
+                suppressed: c.suppressed,
+                blind: c.blind,
+                stack: frame.parent,
+            )
+            add(var queue, next)
+        else
+            s.leftRule := true
+            if local then
+                for follow in net.follows[rule] do
+                    let next := Config(
+                        state: follow.state,
+                        alternative: c.alternative,
+                        precedence: 0,
+                        suppressed: c.suppressed or (follow.outermost and rule = loopRule),
+                        blind: c.blind,
+                        stack: bottom(s),
+                    )
+                    add(var queue, next)
+            { nothing follows the start rule, so precedence no longer matters }
+            let done := Config(
+                state: -1,
+                alternative: c.alternative,
+                precedence: 0,
+                suppressed: false,
+                blind: false,
+                stack: bottom(s),
+            )
+            add(var queue, done)
+
+{ The configurations reachable from `queue` without input. Those that differ only in their
+  stack are merged into one with the union of the stacks, and expanded again when its
+  stack grows. With `loopRule`, one that leaves that rule through a call of precedence 0
+  is `suppressed`. Predicates in `failing` aren't passed. As in ANTLR, the
+  result has only those that can match a token and those after the end of the start rule. }
+function closure(
+    net: Network,
+    queue: List[Config],
+    local: Boolean,
+    s: ref Stacks,
+    loopRule: Integer := -1,
+    failing: KindSet := kindSet(),
+): List[Config]
+    var current: Map[Integer, Integer] := [:]
+    var i := 0
+    while i < length(queue) do
+        var c := queue[i]
+        inc(var i)
+        inc(var s.work)
+        let key := keyOf(c)
+        if get(current, key) is Some(old) then
+            let merged := union(s, old, c.stack)
+            if merged = old then
+                continue
+            c.stack := merged
+        current[key] := c.stack
+        if c.state >= 0 then
+            let rule := net.stopRules[c.state]
+            if rule >= 0 then
+                leaveRule(net, c, rule, local, loopRule: loopRule, s: s, queue: var queue)
+            else
+                for edge in net.states[c.state] do
+                    case edge.kind of
+                        Epsilon:
+                            if edge.precedence < 0 or c.precedence <= edge.precedence then
+                                var next := c
+                                next.state := edge.target
+                                add(var queue, next)
+                        Call:
+                            var next := c
+                            next.state := net.rules[edge.rule].start
+                            next.stack := intern(s, [push(s, edge.target, c.stack, c.precedence)])
+                            next.precedence := edge.precedence
+                            add(var queue, next)
+                        Predicate:
+                            if c.blind or not (edge.rule in failing) then
+                                var next := c
+                                next.state := edge.target
+                                add(var queue, next)
+                        Action:
+                            var next := c
+                            next.state := edge.target
+                            next.blind := true
+                            add(var queue, next)
+                        Tokens: pass
+    var result: List[Config] := []
+    for key, stack in current do
+        let state := (key shr 30) - 1
+        if state < 0 or canMatch(net.states[state]) then
+            add(var result, configOf(key, stack: stack))
+    return result
+
+function canMatch(edges: List[AtnEdge]): Boolean
+    for edge in edges do
+        if edge.kind = AtnEdgeKind.Tokens then
+            return true
+    return false
+
+{ The configurations after a token of `kind`. }
+function advanced(net: Network, configs: List[Config], kind: Integer): List[Config]
+    var result: List[Config] := []
+    for c in configs do
+        if c.state >= 0 then
+            for edge in net.states[c.state] do
+                if edge.kind = AtnEdgeKind.Tokens and kind in edge.tokens then
+                    var next := c
+                    next.state := edge.target
+                    next.blind := true
+                    add(var result, next)
+    return result
+
+{ The predicates that can matter for `decision`: those it can reach without a token or an
+  action. This looks at all callers of a rule that ends, so it can be a few too many. }
+export function visiblePredicates(net: Network, decision: Integer): KindSet
+    var found := kindSet()
+    var seen := for _ in net.states do false
+    var todo := net.decisions[decision].alternatives
+    while length(todo) > 0 do
+        let state := todo[length(todo) - 1]
+        removeLast(var todo)
+        if seen[state] then
+            continue
+        seen[state] := true
+        if net.stopRules[state] >= 0 then
+            for follow in net.follows[net.stopRules[state]] do
+                add(var todo, follow.state)
+        for edge in net.states[state] do
+            case edge.kind of
+                Epsilon: add(var todo, edge.target)
+                Call: add(var todo, net.rules[edge.rule].start)
+                Predicate:
+                    add(var found, edge.rule)
+                    add(var todo, edge.target)
+                Tokens, Action: pass
+    return found
+
+{ The configurations that leave the start rule at the end of the input: at once, or after
+  explicit `EOF`s, which as in ANTLR match the end of the input again and again. }
+function ending(net: Network, configs: List[Config], local: Boolean, s: ref Stacks): List[Config]
+    var result := for c in configs do if c.state < 0 then c else continue
+    var seen: Set[Config] := []
+    var current := advanced(net, configs, kind: 0)
+    while length(current) > 0 do
+        var fresh: List[Config] := []
+        for c in closure(net, current, local, s) do
+            if not (c in seen) then
+                add(var seen, c)
+                add(var fresh, c)
+                if c.state < 0 and not (c in result) then
+                    add(var result, c)
+        current := advanced(net, fresh, kind: 0)
+    return result
+
+{ ----------------------------------------------------------------------- deciding }
+
+{ One configuration per alternative of `d` that can be taken at level `precedence`. }
+function seedOf(d: AtnDecision, stack: Integer, precedence: Integer): List[Config]
+    var result: List[Config] := []
+    for i := 0 to length(d.alternatives) - 1 do
+        let level := if i < length(d.levels) then d.levels[i] else -1
+        if level < 0 or precedence <= level then
+            let c := Config(
+                state: d.alternatives[i],
+                alternative: if i < length(d.numbers) then d.numbers[i] else i,
+                precedence: precedence,
+                suppressed: false,
+                blind: false,
+                stack: stack,
+            )
+            add(var result, c)
+    return result
+
+{ The prediction when no alternative of `d` can match: the exit of an operator loop, so
+  that the rule returns and the error is reported where it was called. Other decisions
+  have none. }
+function withoutAlternative(d: AtnDecision): Option[Integer]
+    return if LoopExit in d.numbers then Some(LoopExit) else None
+
+{ The test that hands a decision from local to full context: every state with its stack is
+  reached by several alternatives, and no state by only one. ANTLR needs only some such
+  group; this stays local longer, which costs cached lookahead but never a different
+  choice, since an alternative that is alone here is also alone in full context. }
+function conflicting(configs: List[Config]): Boolean
+    var byStack: Map[Config, Integer] := [:]
+    var byState: Map[Integer, Integer] := [:]
+    { the one alternative of each group, or -1 for several }
+    for c in configs do
+        let group := groupOf(c)
+        byStack[group] := joined(getOr(byStack, group, default: c.alternative), c.alternative)
+        byState[c.state] := joined(getOr(byState, c.state, default: c.alternative), c.alternative)
+    for _, alternative in byStack do
+        if alternative >= 0 then
+            return false
+    for _, alternative in byState do
+        if alternative >= 0 then
+            return false
+    return length(configs) > 0
+
+function joined(a, b: Integer): Integer
+    return if a = b then a else -1
+
+{ `c` without what doesn't matter for the input it matches. }
+function groupOf(c: Config): Config
+    c.alternative := 0
+    c.suppressed := false
+    c.blind := false
+    return c
+
+{ ANTLR's test in full context: when the lowest alternative of every state with its stack
+  is the same one, it is the choice, because configurations that share those match the
+  same input. }
+function settled(configs: List[Config]): Option[Integer]
+    var lowest: Map[Config, Integer] := [:]
+    for c in configs do
+        let group := groupOf(c)
+        lowest[group] := min(getOr(lowest, group, default: c.alternative), c.alternative)
+    var result := -1
+    for _, alternative in lowest do
+        if result >= 0 and alternative <> result then
+            return None
+        result := alternative
+    return if result >= 0 then Some(result) else None
+
+{ `stack` with precedence 0 in all its frames. }
+function withoutPrecedence(s: ref Stacks, stack: Integer): Integer
+    var result: List[Integer] := []
+    for number in s.sets[stack - 1] do
+        if number = 0 then
+            add(var result, 0)
+        else
+            let frame := s.frames[number - 1]
+            let plain := push(s, frame.returnState, withoutPrecedence(s, frame.parent), 0)
+            if not (plain in result) then
+                add(var result, plain)
+    sort(var result)
+    return intern(s, result)
+
+{ As ANTLR's precedence filter, for the start of an operator loop: what follows the exit
+  leads back into a caller's loop of the same rule, so a configuration of the exit that
+  meets an operator alternative's in the same state with the same stack is dropped. The
+  stacks can have different precedences, as an operator alternative that starts with a
+  call of another rule returns to this loop, and the exit to the caller's. That makes the loop greedy, as full context does by taking the lowest alternative. A
+  `suppressed` one is kept: it left through a call of precedence 0, which may continue
+  inside an operator alternative of an outer loop, as the middle `e` of
+  `e : e (',' e)* '>>' e | ID ;` does. }
+function withoutRivalExits(configs: List[Config], s: ref Stacks): List[Config]
+    var continuing: Set[Pair[Integer, Integer]] := []
+    for c in configs do
+        if c.alternative <> LoopExit then
+            add(var continuing, Pair(first: c.state, second: withoutPrecedence(s, c.stack)))
+    var result: List[Config] := []
+    for c in configs do
+        let rival := Pair(first: c.state, second: withoutPrecedence(s, c.stack)) in continuing
+        if c.alternative <> LoopExit or c.suppressed or not rival then
+            add(var result, c)
+    return result
+
+{ ----------------------------------------------------------------------- local prediction }
+
+{ The empty table, for generated code. }
+export function noNumbers(): List[Integer]
+    return []
+
+{ A cache for one grammar. With `fullContextOnly`, predictions don't look without the
+  context first, which must give the same parses; the tests compare the two. }
+export function predictionCache(fullContextOnly: Boolean := false): ref PredictionCache
+    let cache := PredictionCache(
+        numbers: [:],
+        starts: [:],
+        leavingStarts: [],
+        states: [],
+        stacks: stacks(),
+        fullContextCount: 0,
+        fullContextOnly: fullContextOnly,
+    )
+    return new(cache)
+
+{ How many configurations local predictions have processed. }
+export function predictionWork(cache: ref PredictionCache): Integer
+    return cache.stacks.work
+
+{ How many predictions went on to full context. }
+export function fullContextPredictions(cache: ref PredictionCache): Integer
+    return cache.fullContextCount
+
+{ How many call stacks the cache holds. }
+export function cachedStacks(cache: ref PredictionCache): Integer
+    return length(cache.stacks.sets)
+
+{ The number of the DFA state for the closed `configs`, added if it is new. }
+function stateFor(
+    cache: ref PredictionCache,
+    decision: Integer,
+    precedence: Integer,
+    configs: List[Config],
+): Integer
+    sort(var configs, key: c => keyOf(c))
+    let key := DfaKey(decision: decision, precedence: precedence, configs: configs)
+    if get(cache.numbers, key) is Some(n) then
+        return n
+    let state := DfaState(configs: configs, next: [:], leaving: [], result: None, resolved: false)
+    add(var cache.states, state)
+    let number := length(cache.states) - 1
+    cache.numbers[key] := number
+    return number
+
+procedure resolve(cache: ref PredictionCache, state: Integer, result: Option[Integer])
+    cache.states[state].resolved := true
+    cache.states[state].result := result
+
+{ The DFA state after a token of `kind` in `source`, worked out over the network and added
+  with its edge. At the end of the input only the alternatives that leave the start rule
+  count, before or after an explicit `EOF`. }
+function targetOf(
+    net: Network,
+    cache: ref PredictionCache,
+    source: Integer,
+    kind: Integer,
+    decision: Integer,
+    precedence: Integer,
+): Integer
+    let from := cache.states[source].configs
+    var configs: List[Config] := []
+    cache.stacks.leftRule := false
+    if kind = 0 then
+        configs := ending(net, from, local: true, s: cache.stacks)
+        cache.stacks.leftRule := true
+    else
+        configs := closure(net, advanced(net, from, kind), local: true, s: cache.stacks)
+    if cache.stacks.leftRule then
+        add(var cache.states[source].leaving, kind)
+    let target := stateFor(cache, decision, precedence: precedence, configs: configs)
+    if length(configs) = 0 then
+        resolve(cache, target, withoutAlternative(net.decisions[decision]))
+    else
+        let first := configs[0].alternative
+        if all(iter(configs), c => c.alternative = first) then
+            resolve(cache, target, Some(first))
+        else if kind = 0 or conflicting(configs) then
+            resolve(cache, target, None)
+    cache.states[source].next[kind] := target
+    return target
+
+{ Predicts without the calling context by walking the decision's DFA, extended where an
+  edge is missing. `None` means full context must decide. }
+function predictLocally(
+    net: Network,
+    cache: ref PredictionCache,
+    tokens: List[LexerToken],
+    at: Integer,
+    decision: Integer,
+    precedence: Integer,
+    failing: KindSet,
+    var leftRule: Boolean,
+): Option[Integer]
+    let start := StartKey(decision: decision, precedence: precedence, failing: failing)
+    var state := getOr(cache.starts, start, default: -1)
+    if state < 0 then
+        let d := net.decisions[decision]
+        let isLoop := LoopExit in d.numbers
+        cache.stacks.leftRule := false
+        var configs := closure(
+            net,
+            seedOf(d, stack: bottom(cache.stacks), precedence: precedence),
+            local: true,
+            s: cache.stacks,
+            loopRule: if isLoop then d.rule else -1,
+            failing: failing,
+        )
+        if cache.stacks.leftRule then
+            add(var cache.leavingStarts, start)
+        if isLoop then
+            configs := withoutRivalExits(configs, cache.stacks)
+        state := stateFor(cache, decision, precedence: precedence, configs: configs)
+        cache.starts[start] := state
+    leftRule := start in cache.leavingStarts
+    while not cache.states[state].resolved do
+        let kind := tokens[at].kind
+        let next := getOr(cache.states[state].next, kind, default: -1)
+        if next >= 0 then
+            leftRule := leftRule or kind in cache.states[state].leaving
+            state := next
+        else
+            let source := state
+            state := targetOf(
+                net,
+                cache,
+                source: source,
+                kind: kind,
+                decision: decision,
+                precedence: precedence,
+            )
+            leftRule := leftRule or kind in cache.states[source].leaving
+        inc(var at)
+    return cache.states[state].result
+
+{ ----------------------------------------------------------------------- full context }
+
+function expectedKinds(net: Network, configs: List[Config]): KindSet
+    var kinds := kindSet()
+    for c in configs do
+        if c.state >= 0 then
+            for edge in net.states[c.state] do
+                include(var kinds, other: edge.tokens)
+    return kinds
+
+{ Predicts in the context of the rules being parsed. Nothing of it is kept: the stacks
+  would otherwise grow with every call stack the parser reaches. }
+function predictInContext(
+    net: Network,
+    tokens: List[LexerToken],
+    at: Integer,
+    decision: Integer,
+    precedence: Integer,
+    returnStates: List[Integer],
+    precedences: List[Integer],
+    failing: KindSet,
+): Prediction
+    let d := net.decisions[decision]
+    let s := stacks()
+    var context := bottom(s)
+    for i := 0 to length(returnStates) - 1 do
+        { on return from a rule its caller's precedence counts again }
+        let frame := push(s, returnStates[i], context, precedences[max(i - 1, 0)])
+        context := intern(s, [frame])
+    let seed := seedOf(d, stack: context, precedence: precedence)
+    var configs := closure(net, seed, local: false, s: s, failing: failing)
+    if length(configs) = 0 and isNone(withoutAlternative(d)) then
+        return NoAlternative(at: at, expected: kindSet())
+    while true do
+        let kind := tokens[at].kind
+        let next := advanced(net, configs, kind)
+        if kind = 0 then
+            let ends := ending(net, configs, local: false, s: s)
+            if length(ends) > 0 then
+                var lowest := LoopExit
+                for c in ends do
+                    lowest := min(lowest, c.alternative)
+                return lowest
+        if length(next) = 0 or kind = 0 then
+            if withoutAlternative(d) is Some(exit) then
+                return exit
+            let expected := expectedKinds(net, configs)
+            return NoAlternative(
+                at: at,
+                expected: if isEmpty(expected) then kindSet([0]) else expected,
+            )
+        configs := closure(net, next, local: false, s: s)
+        if settled(configs) is Some(choice) then
+            return choice
+        inc(var at)
+
+{ The alternative of `decision` for the input from token `at`, at level `precedence` of an
+  expression rule: locally, or in full context if that leaves several alternatives or
+  finds none, or if `fullContext` asks for it. `returnStates` and `precedences` have the
+  rules being parsed, outermost first, and `failing` the predicates that don't hold.
+
+  With `fullContext`, a local prediction still counts when it never went past the end of
+  the rule of the decision: then the context wasn't looked at, and full context sees the
+  same configurations, so it makes the same choice. The filter of loop exits isn't
+  involved either, as an exit of a loop leaves the rule. }
+export function predictAlternative(
+    net: Network,
+    cache: ref PredictionCache,
+    tokens: List[LexerToken],
+    at: Integer,
+    decision: Integer,
+    precedence: Integer,
+    returnStates: List[Integer],
+    precedences: List[Integer],
+    fullContext: Boolean,
+    failing: KindSet,
+): Prediction
+    if not cache.fullContextOnly then
+        var leftRule := false
+        let choice := predictLocally(
+            net,
+            cache,
+            tokens,
+            at,
+            decision: decision,
+            precedence: precedence,
+            failing: failing,
+            leftRule: var leftRule,
+        )
+        if choice is Some(alternative) then
+            if not fullContext or not leftRule then
+                return alternative
+        if not fullContext then
+            inc(var cache.fullContextCount)
+    return predictInContext(
+        net,
+        tokens,
+        at,
+        decision: decision,
+        precedence: precedence,
+        returnStates: returnStates,
+        precedences: precedences,
+        failing: failing,
+    )

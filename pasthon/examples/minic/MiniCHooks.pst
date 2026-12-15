@@ -1,0 +1,53 @@
+unit MiniCHooks
+
+{ What the names in a C file mean, for the hooks of minic.ldb. }
+
+uses LindeboomParser from "../../runtime", MiniCTree
+
+type
+    { The scopes that are open, innermost last. In each, whether a name is a type. }
+    export Scopes = record
+        open: List[Map[String, Boolean]]
+
+export function initialState(): Scopes
+    let global: Map[String, Boolean] := [:]
+    return Scopes(open: [global])
+
+{ Whether `name` is a type: the innermost scope that has it says so. }
+function isType(state: Scopes, name: String): Boolean
+    for i := length(state.open) - 1 downto 0 do
+        if get(state.open[i], name) is Some(answer) then
+            return answer
+    return false
+
+{ The current token is the name of a type. }
+export function isTypeName(view: MiniCView, state: Scopes): Boolean
+    return isType(state, lookText(view, 1))
+
+{ A type follows the parenthesis that is the current token. A predicate only helps to choose
+  an alternative if it stands before the first token, so this one looks one further. }
+export function isCast(view: MiniCView, state: Scopes): Boolean
+    if look(view, 2) = MiniCTokenKind.ID then
+        return isType(state, lookText(view, 2))
+    return look(view, 2) in [MiniCTokenKind.Int, MiniCTokenKind.Char, MiniCTokenKind.Void]
+
+export procedure openScope(view: MiniCView, n: MiniCNode, var state: Scopes)
+    let scope: Map[String, Boolean] := [:]
+    add(var state.open, scope)
+
+export procedure closeScope(view: MiniCView, n: MiniCNode, var state: Scopes)
+    removeLast(var state.open)
+
+{ The name in the declarator of `n`, which can be missing after a syntax error. }
+procedure declare(n: MiniCNode, var state: Scopes, isType: Boolean)
+    for x in n.sons do
+        if x.kind = MiniCNodeKind.Declarator then
+            for y in x.sons do
+                if isToken(y, MiniCTokenKind.ID) then
+                    state.open[length(state.open) - 1][text(y)] := isType
+
+export procedure declareType(view: MiniCView, n: MiniCNode, var state: Scopes)
+    declare(n, var state, isType: true)
+
+export procedure declareVariable(view: MiniCView, n: MiniCNode, var state: Scopes)
+    declare(n, var state, isType: false)

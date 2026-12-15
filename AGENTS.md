@@ -33,3 +33,13 @@ Lindeboom is a Nim parser generator. It reads an ANTLR-4-style `.ldb` grammar an
 ## Issues
 
 - `issues/NNNN-short-slug.md` files use YAML frontmatter; take the next free number and never reuse one. Close an issue by setting `status: done` and keep the file. See `issues/README.md`.
+
+## The Pasthon version
+
+- `pasthon/` is Lindeboom written in Turbo Pasthon, generating Pasthon; `pasthon/README.md` is its manual. Read `~/dev/turbo_pasthon/docs/writing-pasthon.md` before writing Pasthon.
+- The Nim version is frozen: bug fixes only. Lexer modes, predicates and hooks exist only in the Pasthon version.
+- `pasthon/build.sh` builds `bin/lindeboom-pst` and generates the examples' parsers; `pasthon/test.sh` runs everything (`--quick` skips building a parser per case). `PST` names the compiler.
+- `pasthon/generator/Ldb{Tree,Lexer,Parser}.pst` are generated but checked in, like the Nim front end; other generated `.pst` units are not. After a deliberate change to generated code, copy the new units over `pasthon/tests/golden/` (as `<Unit>.pst.golden`).
+- `pasthon/tests/cases.txt` holds the Nim version's test cases with their outcomes; the Pasthon version must keep giving the same tokens, trees and diagnostics.
+- Format Pasthon with `pst fmt FILE`, one path per call.
+

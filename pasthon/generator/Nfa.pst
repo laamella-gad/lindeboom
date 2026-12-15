@@ -1,0 +1,281 @@
+unit Nfa
+
+{ A Thompson NFA over UTF-8 bytes, built from a grammar's lexer rules and the literals in
+  its parser rules.
+
+  The order of the edges matters: the DFA keeps threads in order of priority, for
+  non-greedy operators. Each token has a priority group, a lower one winning a tie:
+  literals first, then the lexer rules in the order of the file.
+
+  Every mode has its own copy of its rules, and one for each way its predicates can turn
+  out, without the alternatives whose predicates don't hold. }
+
+uses (
+    CharRanges, GrammarModel, Hooks, LindeboomLexer from "../runtime",
+    LindeboomSets from "../runtime", Modes, Strings, Vocabulary
+)
+
+type
+    { Matches a byte from `low` to `high`, or nothing if `low` is -1. }
+    export NfaEdge = record
+        export target: Integer
+        export low: Integer
+        export high: Integer
+
+    { What a lexer rule gives. }
+    export Accept = record
+        { The kind of the token, after `type()`. }
+        export kind: Integer
+        export action: TokenAction
+        { The kind of the literal or lexer rule that matched. }
+        export group: Integer
+        { As in `LexerTables`. }
+        export change: Integer
+        export hook: Integer
+
+    export NfaState = record
+        export edges: List[NfaEdge]
+        { A place in `accepts`, or -1. }
+        export accept: Integer
+        { Chooses for a non-greedy operator. }
+        export isNonGreedy: Boolean
+        export group: Integer
+
+    export LexerNfa = record
+        export states: List[NfaState]
+        export accepts: List[Accept]
+        { Their `starts` are states here. }
+        export modes: List[LexerMode]
+
+    Builder = record
+        nfa: LexerNfa
+        g: Grammar
+        { Places in `g.rules`. }
+        rules: Map[String, Integer]
+        hooks: HookList
+        group: Integer
+        { What a match of the current rule does to the mode. }
+        change: Integer
+
+function newState(var b: Builder, isNonGreedy: Boolean := false): Integer
+    let state := NfaState(edges: [], accept: -1, isNonGreedy: isNonGreedy, group: b.group)
+    add(var b.nfa.states, state)
+    return length(b.nfa.states) - 1
+
+procedure addEdge(var b: Builder, state: Integer, edge: NfaEdge)
+    add(var b.nfa.states[state].edges, edge)
+
+procedure addEpsilon(var b: Builder, from, target: Integer)
+    addEdge(var b, from, NfaEdge(target: target, low: -1, high: -1))
+
+{ The characters that a one-character expression matches. }
+function charsOf(e: Expr): List[CodeRange]
+    case e.body of
+        CharSet(s):
+            return normalized(s.ranges)
+        Literal(text):
+            let codes := for c in text do Integer(c)
+            return [CodeRange(low: codes[0], high: codes[0])]
+        Wildcard:
+            return complement([])
+        Negation(inner):
+            return complement(charsOf(inner))
+        else:
+            var ranges: List[CodeRange] := []
+            for x in parts(e) do
+                ranges := concat(ranges, charsOf(x))
+            return normalized(ranges)
+
+function addChars(var b: Builder, state: Integer, ranges: List[CodeRange]): Integer
+    let stop := newState(var b)
+    for sequence in utf8Sequences(ranges) do
+        var current := state
+        for i := 0 to length(sequence) - 1 do
+            let next := if i = length(sequence) - 1 then stop else newState(var b)
+            let bytes := sequence[i]
+            addEdge(var b, current, NfaEdge(target: next, low: bytes.low, high: bytes.high))
+            current := next
+    return stop
+
+function addText(var b: Builder, state: Integer, text: String): Integer
+    for c in text do
+        state := addChars(var b, state, [CodeRange(low: Integer(c), high: Integer(c))])
+    return state
+
+{ Lets a wildcard, or a negated set that leaves out only ASCII, also match one byte that
+  isn't ASCII, so that text that isn't valid UTF-8 can be in a string or comment, as Lua
+  allows. Valid UTF-8 still matches by the character. }
+procedure addRawByte(var b: Builder, from, target: Integer)
+    addEdge(var b, from, NfaEdge(target: target, low: $80, high: $FF))
+
+{ Adds the edges of an operator's choice, in order of priority. }
+procedure addChoice(var b: Builder, choice, body, exit: Integer, greedy: Boolean)
+    addEpsilon(var b, choice, if greedy then body else exit)
+    addEpsilon(var b, choice, if greedy then exit else body)
+
+function addAlternatives(var b: Builder, bodies: List[Expr], state: Integer): Integer
+    let stop := newState(var b)
+    for body in bodies do
+        let start := newState(var b)
+        addEpsilon(var b, state, start)
+        let last := addExpr(var b, body, start)
+        addEpsilon(var b, last, stop)
+    return stop
+
+{ Adds `e` from `state`. The result is the state where it ends. }
+function addExpr(var b: Builder, e: Expr, state: Integer): Integer
+    case e.body of
+        Sequence(items):
+            for x in items do
+                state := addExpr(var b, x, state)
+            return state
+        Choice(items):
+            return addAlternatives(var b, items, state)
+        Optional(x):
+            let choice := newState(var b, isNonGreedy: not x.greedy)
+            let body := newState(var b)
+            let stop := newState(var b)
+            addEpsilon(var b, state, choice)
+            addChoice(var b, choice, body, stop, greedy: x.greedy)
+            let last := addExpr(var b, x.inner, body)
+            addEpsilon(var b, last, stop)
+            return stop
+        Loop(x):
+            { `x*` starts with the choice, `x+` with the body }
+            let choice := newState(var b, isNonGreedy: not x.greedy)
+            let body := newState(var b)
+            let stop := newState(var b)
+            addEpsilon(var b, state, if x.once then body else choice)
+            let last := addExpr(var b, x.inner, body)
+            addEpsilon(var b, last, choice)
+            addChoice(var b, choice, body, stop, greedy: x.greedy)
+            return stop
+        Literal(text):
+            return addText(var b, state, text)
+        TokenRef(name):
+            let rule := b.g.rules[b.rules[name]]
+            return addAlternatives(var b, for a in rule.alternatives do a.body, state)
+        Predicate(_):
+            return state
+        Action(_):
+            return state
+        Wildcard:
+            let stop := addChars(var b, state, charsOf(e))
+            addRawByte(var b, state, stop)
+            return stop
+        Negation(inner):
+            let stop := addChars(var b, state, charsOf(e))
+            if all(iter(charsOf(inner)), r => r.high < $80) then
+                addRawByte(var b, state, stop)
+            return stop
+        else:
+            return addChars(var b, state, charsOf(e))
+
+procedure accept(
+    var b: Builder,
+    state: Integer,
+    kind: Integer,
+    action: TokenAction,
+    hook: Integer := -1,
+)
+    b.nfa.states[state].accept := length(b.nfa.accepts)
+    let accepted := Accept(
+        kind: kind,
+        action: action,
+        group: b.group,
+        change: b.change,
+        hook: hook,
+    )
+    add(var b.nfa.accepts, accepted)
+
+{ The numbers of the predicates of `a`, which stand at its start. }
+function predicatesOf(b: Builder, a: Alternative): List[Integer]
+    return (
+        for e in elements(a)
+        do if e.body is Predicate(name) then numberOf(b.hooks.predicates, name) else continue
+    )
+
+{ Adds alternative `a` of a lexer rule that makes tokens of `kind`. }
+procedure addLexerAlternative(
+    var b: Builder,
+    v: TokenVocabulary,
+    a: Alternative,
+    kind: Integer,
+    state: Integer,
+)
+    var action := TokenAction.Emit
+    for command in a.commands do
+        case command.kind of
+            Skip:
+                action := TokenAction.Skip
+            Channel:
+                if action <> TokenAction.Skip then
+                    action := TokenAction.Hide
+            TokenType:
+                kind := v.byName[command.argument]
+    var hook := -1
+    for e in elements(a) do
+        if e.body is Action(name) then
+            hook := numberOf(b.hooks.actions, name)
+    let entry := newState(var b)
+    addEpsilon(var b, state, entry)
+    let last := addExpr(var b, a.body, entry)
+    accept(var b, last, kind: kind, action: action, hook: hook)
+
+{ Adds the tokens of `mode`, without those that need one of the predicates in `failing`.
+  The result is the start state. }
+function addMode(
+    var b: Builder,
+    v: TokenVocabulary,
+    mode: ModeContent,
+    failing: KindSet,
+): Integer
+    let start := newState(var b)
+    for kind in mode.kinds do
+        let t := v.tokens[kind]
+        b.group := kind
+        b.change := getOr(mode.changes, kind, default: 0)
+        let first := newState(var b)
+        addEpsilon(var b, start, first)
+        if t.source = TokenSource.InParserRule then
+            let last := addText(var b, first, t.text)
+            accept(var b, last, kind: kind, action: TokenAction.Emit)
+        else
+            for a in b.g.rules[t.rule].alternatives do
+                if not any(iter(predicatesOf(b, a)), p => p in failing) then
+                    addLexerAlternative(var b, v, a, kind, state: first)
+    return start
+
+{ The predicates of the rules in `mode`. }
+function modePredicates(b: Builder, v: TokenVocabulary, mode: ModeContent): List[Integer]
+    var found := kindSet()
+    for kind in mode.kinds do
+        if v.tokens[kind].source = TokenSource.LexerRule then
+            for a in b.g.rules[v.tokens[kind].rule].alternatives do
+                for p in predicatesOf(b, a) do
+                    add(var found, p)
+    return collect(iter(found))
+
+{ An NFA for `g`, in which `checkGrammar` found no errors. }
+export function lexerNfa(g: Grammar, v: TokenVocabulary): LexerNfa
+    var b := Builder(
+        g: g,
+        nfa: LexerNfa(states: [], accepts: [], modes: []),
+        rules: [:],
+        hooks: hooksOf(g, inLexer: true),
+        group: 0,
+        change: 0,
+    )
+    for i := 0 to length(g.rules) - 1 do
+        b.rules[g.rules[i].name] := i
+    for mode in modeContents(g, v) do
+        let predicates := modePredicates(b, v, mode)
+        var starts: List[Integer] := []
+        for bits := 0 to (1 shl length(predicates)) - 1 do
+            var failing := kindSet()
+            for i := 0 to length(predicates) - 1 do
+                if ((bits shr i) and 1) = 1 then
+                    add(var failing, predicates[i])
+            add(var starts, addMode(var b, v, mode, failing))
+        add(var b.nfa.modes, LexerMode(predicates: predicates, starts: starts))
+    return b.nfa

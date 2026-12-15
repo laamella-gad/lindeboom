@@ -1,0 +1,110 @@
+unit Modes
+
+{ What is in each mode of the lexer, from the `modes` block of a grammar. }
+
+uses GrammarModel, LindeboomSets from "../runtime", Vocabulary
+
+type
+    export ModeContent = record
+        { The kinds of its literals and lexer rules. }
+        export kinds: KindSet
+        { What some of them do to the mode, as in `LexerTables.changes`. }
+        export changes: Map[Integer, Integer]
+
+const
+    { The mode where the lexer starts, and the number of it. }
+    export DefaultMode = "DEFAULT"
+
+{ The names of the modes by their numbers. }
+export function modeNames(g: Grammar): List[String]
+    return concat(
+        [DefaultMode],
+        for m in g.modes do if m.name = DefaultMode then continue else m.name,
+    )
+
+{ The block of mode `name`, if it has one. }
+export function modeNamed(g: Grammar, name: String): Option[Mode]
+    for m in g.modes do
+        if m.name = name then
+            return Some(m)
+    return None
+
+{ The modes whose rules are in mode `name` too: those it names, and theirs. }
+export function includedModes(g: Grammar, name: String): List[String]
+    var found: List[String] := []
+    addIncluded(g, name, var found)
+    return found
+
+procedure addIncluded(g: Grammar, name: String, var found: List[String])
+    let names := modeNames(g)
+    if modeNamed(g, name) is Some(m) then
+        for item in m.items do
+            for t in item.tokens do
+                let isMode := not t.isLiteral and not item.isTransition and t.name in names
+                if isMode and not (t.name in found) then
+                    add(var found, t.name)
+                    addIncluded(g, t.name, var found)
+
+function kindOf(v: TokenVocabulary, t: ModeToken): Option[Integer]
+    return if t.isLiteral then get(v.byLiteral, t.name) else get(v.byName, t.name)
+
+{ The kinds that mode `name` names itself; with `onlyRules`, not those of its `on`. }
+function ownKinds(g: Grammar, v: TokenVocabulary, name: String, onlyRules: Boolean): KindSet
+    var kinds := kindSet()
+    if modeNamed(g, name) is Some(m) then
+        for item in m.items do
+            for t in item.tokens do
+                if kindOf(v, t) is Some(kind) and not (item.isTransition and onlyRules) then
+                    add(var kinds, kind)
+    return kinds
+
+{ The kinds in the default mode: all but those that only other modes name. A mode that has
+  all of the default mode's rules can name one of them in an `on` without taking it away. }
+function defaultKinds(g: Grammar, v: TokenVocabulary): KindSet
+    var taken := kindSet()
+    for m in g.modes do
+        if m.name <> DefaultMode then
+            let includesDefault := DefaultMode in includedModes(g, m.name)
+            include(var taken, other: ownKinds(g, v, m.name, onlyRules: includesDefault))
+    var kinds := kindSet()
+    for kind := 0 to length(v.tokens) - 1 do
+        let source := v.tokens[kind].source
+        if source = TokenSource.InParserRule or source = TokenSource.LexerRule then
+            add(var kinds, kind)
+    return kinds - taken + ownKinds(g, v, DefaultMode, onlyRules: false)
+
+{ The changes of mode that `name` names itself. }
+procedure addChanges(
+    g: Grammar,
+    v: TokenVocabulary,
+    name: String,
+    var changes: Map[Integer, Integer],
+)
+    let names := modeNames(g)
+    if modeNamed(g, name) is Some(m) then
+        for item in m.items do
+            if item.isTransition then
+                var change := 1
+                for i := 0 to length(names) - 1 do
+                    if names[i] = item.target then
+                        change := 2 + i
+                for t in item.tokens do
+                    if kindOf(v, t) is Some(kind) then
+                        changes[kind] := change
+
+{ The modes of `g`, in which `checkGrammar` found no errors, by number. }
+export function modeContents(g: Grammar, v: TokenVocabulary): List[ModeContent]
+    var result: List[ModeContent] := []
+    for name in modeNames(g) do
+        let included := includedModes(g, name)
+        var kinds := ownKinds(g, v, name, onlyRules: false)
+        var changes: Map[Integer, Integer] := [:]
+        if name = DefaultMode or DefaultMode in included then
+            include(var kinds, other: defaultKinds(g, v))
+        { the mode's own changes are the last, so that they count }
+        for i := length(included) - 1 downto 0 do
+            include(var kinds, other: ownKinds(g, v, included[i], onlyRules: false))
+            addChanges(g, v, included[i], var changes)
+        addChanges(g, v, name, var changes)
+        add(var result, ModeContent(kinds: kinds, changes: changes))
+    return result

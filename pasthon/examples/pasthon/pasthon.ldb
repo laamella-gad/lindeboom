@@ -1,0 +1,222 @@
+// Turbo Pasthon's own grammar (its SPEC.md), as the compiler's hand-written parser reads
+// it. PasthonHooks.pst has what a grammar can't say: comments that nest, end markers and
+// text blocks, and words that are keywords in one place only. PasthonSyntax.pst checks the
+// tree for the rules that aren't about its shape, such as what can be assigned to.
+grammar Pasthon;
+
+options { state = FileKind; }
+
+tokens { INDENT, DEDENT }
+
+indentation {
+  newline  = NEWLINE;
+  indent   = INDENT;
+  dedent   = DEDENT;
+  brackets = '(' ')', '[' ']';
+  restart  = 'var', 'let', 'if', 'while', 'for', 'repeat', 'case', 'defer', 'break',
+             'continue', 'pass', 'return', 'assert', 'function', 'procedure', 'type', 'const',
+             'external', 'test', 'export', 'unsafe', 'uses', 'program', 'unit';
+}
+
+// A string's text is a mode of its own, and so is a placeholder in it, which ends with the
+// line: NEWLINE goes back to DEFAULT.
+modes {
+  DEFAULT     : on '"' -> push String; on BLOCK_START -> push Block;
+  String      : rules TEXT ESCAPE BAD_STRING; on '"' -> pop; on '{' -> push Placeholder;
+                on BAD_STRING -> pop;
+  Block       : rules BLOCK_TEXT ESCAPE; on BLOCK_END -> pop; on '{' -> push Placeholder;
+  Placeholder : rules DEFAULT; on '}' -> pop;
+}
+
+// ----------------------------------------------------------------- files
+
+// A file needs a header; `PasthonSyntax` reports that it has none.
+// `uses` comes once, before the rest; `PasthonSyntax` says so when it doesn't.
+file        : (&hasHeader header)? (uses | topItem | marker)* EOF ;
+// A rule of its own, which ends with a line, so that after an error in it the parser goes
+// on with the next line.
+header      : (directive NEWLINE?)* ('program' | 'unit' @startUnit) name=ID NEWLINE ;
+
+uses        : 'uses' (usedUnit (',' usedUnit)* | '(' usedUnit (',' usedUnit)* ','? ')') NEWLINE ;
+usedUnit    : name=ID (&isFrom ID (plainString | ID '.' ID))? ;
+
+topItem     : section
+            | externBlock
+            | &inUnit (directive NEWLINE?)* declaration
+            | &inProgram directive* declaration
+            | statement
+            ;
+declaration : 'export'? (&isOperator ID | 'unsafe')? signature NEWLINE
+              INDENT contract* (statement | marker)+ DEDENT           # routine
+            | 'test' plainString block                                # testBlock
+            | 'export'? 'directive' ('[' target (',' target)* ']')? name=ID
+              ('(' (parameter (',' parameter)* ','?)? ')')? NEWLINE   # directiveDecl
+            ;
+target      : ID | 'type' | 'test' ;
+section     : 'type' NEWLINE INDENT (typeDecl | marker)+ DEDENT       # typeSection
+            | 'const' NEWLINE INDENT constDecl+ DEDENT                # constSection
+            ;
+marker      : END_MARKER NEWLINE ;
+contract    : key=('requires' | 'ensures') expr NEWLINE ;
+
+// A name or a call, before a declaration.
+directive   : &isDirective ID ('.' ID)? arguments? ;
+
+externBlock : 'external' plainString NEWLINE INDENT externItem+ DEDENT ;
+externItem  : 'type' NEWLINE INDENT (typeDecl | marker)+ DEDENT              # externTypes
+            | (directive NEWLINE?)* 'export'? signature (&isName ID plainString)? NEWLINE   # externRoutine
+            ;
+
+// ----------------------------------------------------------------- declarations
+
+signature   : 'function' name=ID typeParameters? '(' parameters? ')' ':' result=typeExpr
+            | 'procedure' name=ID typeParameters? '(' parameters? ')'
+            ;
+parameters  : parameter (',' parameter)* ','? ;
+parameter   : directive* ('...' | 'var'? 'this'
+                         | 'var'? name=ID (',' name=ID)* ':' typeExpr (':=' expr)?) ;
+typeParameters : '[' typeParameter (',' typeParameter)* ','? ']' ;
+typeParameter  : name=ID (':' typeExpr ('+' typeExpr)*)? ;
+
+constDecl   : (directive NEWLINE?)* 'export'? name=ID '=' expr NEWLINE ;
+typeDecl    : (directive NEWLINE?)* 'export'? name=ID typeParameters? '=' typeBody ;
+typeBody    : key=('record' | 'wrapper') NEWLINE (INDENT field+ DEDENT)?   # recordType
+            | 'trait' NEWLINE (INDENT traitMember+ DEDENT)?                # traitType
+            | '(' typeExpr ('|' typeExpr)+ ')' NEWLINE                     # unionType
+            | '(' enumMember (',' enumMember)* ','? ')' NEWLINE            # enumType
+            | typeExpr ('|' typeExpr)* NEWLINE                             # otherType
+            | low=expr '..' high=expr NEWLINE                              # subrangeType
+            ;
+enumMember  : directive* name=ID ;
+field       : (directive NEWLINE?)* 'export'? name=ID ':' typeExpr (':=' expr)? NEWLINE ;
+traitMember : (directive NEWLINE?)* (signature | name=ID ':' typeExpr (':=' expr)?) NEWLINE ;
+
+typeExpr    : 'ref' typeExpr                                          # refType
+            | 'function' '(' typeList? ')' ':' typeExpr               # functionType
+            | 'procedure' '(' typeList? ')'                           # procedureType
+            | 'This'                                                  # thisType
+            | ID ('.' ID)* ('[' items? ']')?                          # namedType
+            ;
+typeList    : typeExpr (',' typeExpr)* ','? ;
+
+// Type arguments, or what is in the brackets of `a[i]`: only a checker can tell.
+items       : item (',' item)* ','? ;
+item        : 'ref' typeExpr                                          # refItem
+            | 'function' '(' typeList? ')' ':' typeExpr               # functionItem
+            | 'procedure' '(' typeList? ')'                           # procedureItem
+            | expr                                                    # exprItem
+            ;
+
+// ----------------------------------------------------------------- statements
+
+block       : NEWLINE INDENT (statement | marker)+ DEDENT ;
+statement   : key=('var' | 'let') name=ID (':' typeExpr)? ':=' value                 # varDecl
+            | 'if' expr 'then' block ('else' 'if' expr 'then' block)* ('else' block)?   # if
+            | 'while' expr 'do' block                                 # while
+            | 'repeat' block 'until' expr NEWLINE                     # repeat
+            | forClause 'do' block                                    # for
+            | 'case' expr 'of' NEWLINE INDENT caseArm+ DEDENT         # case
+            | 'defer' (block | statement)                             # defer
+            | key=('break' | 'continue' | 'pass') NEWLINE             # simple
+            | 'return' (value | NEWLINE)                              # return
+            | 'assert' expr (',' expr)? NEWLINE                       # assert
+            | DISCARD ':=' value                                      # discard
+            | expr (':=' value | NEWLINE)                             # expression
+            ;
+forClause   : 'for' (name=ID ':=' expr key=('to' | 'downto') expr
+                    | loopName (',' loopName)? 'in' expr) ;
+loopName    : ID | DISCARD ;
+caseArm     : labels ':' (block | statement) ;
+labels      : 'else' | caseLabel (',' caseLabel)* ;
+caseLabel   : &isVariant ID '(' loopName ')'                          # variantLabel
+            | &isValue expr ('..' expr)?                                       # valueLabel
+            ;
+
+// The rest of a line after `:=` or `return`, which can be a `case` expression.
+value       : caseExpr
+            | lambdaHead+ caseExpr
+            | expr NEWLINE
+            ;
+caseExpr    : 'case' expr 'of' NEWLINE INDENT caseExprArm+ DEDENT ;
+caseExprArm : labels ':' expr NEWLINE ;
+
+// ----------------------------------------------------------------- expressions
+
+expr        : 'if' expr 'then' expr ('else' expr | &noElse)           # ifExpr
+            | forClause+ 'do' forBody                                 # forExpr
+            | lambdaHead expr                                         # lambda
+            | operation                                               # operationExpr
+            ;
+lambdaHead  : (loopName | '(' (loopName (',' loopName)*)? ')') '=>' ;
+forBody     : 'if' expr 'then' forItem ('else' 'if' expr 'then' forItem)* 'else' forItem   # forIf
+            | forClause+ 'do' forBody                                 # forNested
+            | lambdaHead expr                                         # forLambda
+            | operation                                               # forValue
+            ;
+forItem     : 'continue' | 'break' | expr ;
+
+operation   : operation arguments                                     # call
+            | operation '[' items? ']'                                # index
+            | operation '.' name=ID                                   # member
+            | op=('-' | 'try') operation                              # prefix
+            | &isOperand 'not' operation                              # innerNot
+            | operation op=('*' | '/' | 'div' | 'mod' | 'shl' | 'shr') operation   # product
+            | operation op=('+' | '-') operation                      # sum
+            | operation op=('=' | '<>' | '<' | '<=' | '>' | '>=' | 'in') operation   # comparison
+            | operation 'is' pattern                                  # isTest
+            | 'not' operation                                         # not
+            | operation 'and' operation                               # and
+            | operation 'xor' operation                               # xor
+            | operation 'or' operation                                # or
+            | INT                                                     # int
+            | REAL                                                    # real
+            | CHAR                                                    # char
+            | string                                                  # stringValue
+            | key=('true' | 'false' | 'this' | 'This')                # word
+            | name=ID                                                 # name
+            | '(' expr ')'                                            # paren
+            | 'deref' '(' expr ')'                                    # deref
+            | '[' (':' | entry (',' entry)* ','?)? ']'                # list
+            ;
+pattern     : &isVariant ID '(' loopName ')'                          # variantPattern
+            | &isValue ID ('.' ID)* ('[' items? ']')?                          # valuePattern
+            ;
+entry       : expr (op=(':' | '..') expr)? ;
+arguments   : '(' (argument (',' argument)* ','?)? ')' ;
+argument    : (name=ID ':')? 'var'? expr ;
+
+string      : '"' (TEXT | ESCAPE | placeholder)* '"'
+            | BLOCK_START (BLOCK_TEXT | ESCAPE | placeholder)* BLOCK_END
+            ;
+placeholder : '{' expr (':' width=expr (':' decimals=expr)?)? '}' ;
+plainString : '"' (TEXT | ESCAPE)* '"'
+            | BLOCK_START (BLOCK_TEXT | ESCAPE)* BLOCK_END
+            ;
+
+// ----------------------------------------------------------------- tokens
+
+ID          : [a-zA-Z] [a-zA-Z0-9_]* ;
+DISCARD     : '_' [a-zA-Z0-9_]* ;
+INT         : DIGITS | '$' HEX ('_'? HEX)* | '%' [01] ('_'? [01])* ;
+REAL        : DIGITS '.' DIGITS ([eE] [+\-]? DIGITS)? ;
+// Longer than the number it starts with, and in no rule of the parser.
+BAD_NUMBER  : (INT | REAL) [a-zA-Z0-9_]+ ;
+CHAR        : '\'' (~['\\\n] | ESCAPE) '\'' ;
+ESCAPE      : '\\' ([nrt0\\"'{] | 'u{' HEX HEX? HEX? HEX? HEX? HEX? '}') ;
+
+TEXT        : ~["\\{\n]+ ;
+// A string that its line ends.
+BAD_STRING  : '\n' ;
+BLOCK_START : '"""' ' '* '\n' @checkBlock ;
+BLOCK_TEXT  : ~[\\{\n]+ | '\n' ;
+BLOCK_END   : '\n' ' '* '"""' ;
+
+NEWLINE     : '\n' @endLine ;
+WS          : ' '+ -> skip ;
+END_MARKER  : &isMarker '{' ~[}\n]* '}' ' '* ;
+// The rest of the file, so that it is one error.
+BAD_COMMENT : &isUnclosed '{' @toEnd ;
+COMMENT     : '{' @toCommentEnd -> channel(HIDDEN) ;
+
+fragment DIGITS : [0-9] ('_'? [0-9])* ;
+fragment HEX    : [0-9a-fA-F] ;

@@ -1,7 +1,7 @@
 ---
 id: 21
 title: Lexer modes
-status: open
+status: done
 labels: [lexer, grammar]
 depends: [2]
 ---
@@ -120,3 +120,5 @@ between them cover the constructs the checks and runtime must support:
 
 `PhpLexer.g4` is also the best test for the indentation filter: heredoc
 text and HTML are multiline and must not produce indent/dedent tokens.
+
+Built in the Pasthon version only (#31, #36); the Nim version gets bug fixes only.

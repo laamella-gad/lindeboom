@@ -1,0 +1,483 @@
+unit Checks
+
+{ Checks on a grammar that could be read. }
+
+uses (
+    GrammarModel, Hooks, LindeboomDiagnostics from "../runtime", LindeboomSets from "../runtime",
+    Modes, Strings, Vocabulary
+)
+
+const
+    { Each one doubles the start states of its mode. }
+    MaxPredicates = 6
+    KnownOptions = ["tabWidth", "hooks", "state", "lexerState"]
+
+type
+    Checker = record
+        g: Grammar
+        { Places in `g.rules` and `g.tokens`. }
+        rules: Map[String, Integer]
+        declared: Map[String, Integer]
+        d: Diagnostics
+
+function isFragmentRule(c: Checker, name: String): Boolean
+    return name in c.rules and c.g.rules[c.rules[name]].isFragment
+
+function isLexerRule(c: Checker, name: String): Boolean
+    return name in c.rules and c.g.rules[c.rules[name]].isLexer
+
+{ A token that the parser can see. }
+function isTokenName(c: Checker, name: String): Boolean
+    return name in c.declared or (isLexerRule(c, name) and not isFragmentRule(c, name))
+
+{ ----------------------------------------------------------------------- declarations }
+
+procedure checkDeclarations(var c: Checker)
+    for i := 0 to length(c.g.tokens) - 1 do
+        let t := c.g.tokens[i]
+        if not isLexerName(t.value) then
+            let message := "token name '{t.value}' must start with an uppercase letter"
+            error(var c.d, t.pos, message: message)
+        else if t.value = "EOF" then
+            error(var c.d, t.pos, message: "'EOF' is predefined")
+        else if t.value in c.declared then
+            error(var c.d, t.pos, message: "duplicate token '{t.value}'")
+        else
+            c.declared[t.value] := i
+    for i := 0 to length(c.g.rules) - 1 do
+        let r := c.g.rules[i]
+        if r.isFragment and not r.isLexer then
+            let message := "fragment rule '{r.name}' must be a lexer rule (uppercase name)"
+            error(var c.d, r.pos, message: message)
+        if r.name = "EOF" then
+            error(var c.d, r.pos, message: "'EOF' is predefined")
+        else if r.name in c.rules then
+            let line := c.g.rules[c.rules[r.name]].pos.line
+            let message := "duplicate rule '{r.name}' (first defined at line {line})"
+            error(var c.d, r.pos, message: message)
+        else if r.name in c.declared then
+            let message := "rule '{r.name}' conflicts with the token declared in 'tokens \{ }'"
+            error(var c.d, r.pos, message: message)
+        else
+            c.rules[r.name] := i
+    if length(c.g.rules) = 0 then
+        warning(var c.d, c.g.pos, message: "grammar has no rules")
+
+procedure checkOptions(var c: Checker)
+    var seen: Set[String] := []
+    for o in c.g.options do
+        if o.name in seen then
+            error(var c.d, o.pos, message: "duplicate option '{o.name}'")
+        add(var seen, o.name)
+        if not (o.name in KnownOptions) then
+            warning(var c.d, o.pos, message: "unknown option '{o.name}'")
+        else if o.name <> "tabWidth" then
+            if not isLexerName(o.value) then
+                let what := if o.name = "hooks" then "unit" else "type in the hooks unit"
+                error(var c.d, o.pos, message: "option '{o.name}' must name a {what}")
+        else
+            let isNumber := o.value <> "" and all(iter(o.value), x => isDigit(x))
+            if not isNumber or getOr(parseInteger(o.value), default: 0) = 0 then
+                error(var c.d, o.pos, message: "option 'tabWidth' must be a positive integer")
+
+{ ----------------------------------------------------------------------- references }
+
+{ Whether `~` can apply to `e`, in a lexer rule or a parser rule. }
+function canNegate(e: Expr, inLexer: Boolean): Boolean
+    case e.body of
+        CharSet(_): return inLexer
+        Literal(text): return not inLexer or charCount(text) = 1
+        TokenRef(_): return not inLexer
+        Choice(items): return all(iter(items), x => canNegate(x, inLexer))
+        Sequence(items): return length(items) = 1 and canNegate(items[0], inLexer)
+        else: return false
+
+procedure checkParserExpr(var c: Checker, e: Expr)
+    let onlyInLexer := "only allowed in lexer rules"
+    var message := ""
+    case e.body of
+        RuleRef(name):
+            if not (name in c.rules) then
+                message := "undefined rule '{name}'"
+        TokenRef(name):
+            if name <> "EOF" and not (name in c.declared) then
+                if isFragmentRule(c, name) then
+                    message := "fragment '{name}' cannot be used in a parser rule"
+                else if not isLexerRule(c, name) then
+                    message := "undefined token '{name}'"
+        CharSet(s):
+            let what := if s.isRange then "character ranges" else "character sets"
+            message := "{what} are {onlyInLexer}"
+        Negation(inner):
+            if not canNegate(inner, inLexer: false) then
+                message := "'~' in parser rules applies only to tokens and sets of tokens"
+        Optional(x):
+            if not x.greedy then
+                message := "non-greedy operators are {onlyInLexer}"
+        Loop(x):
+            if not x.greedy then
+                message := "non-greedy operators are {onlyInLexer}"
+        else: pass
+    if message <> "" then
+        error(var c.d, e.pos, message: message)
+
+procedure checkLexerExpr(var c: Checker, r: Rule, e: Expr)
+    if e.label <> "" then
+        error(var c.d, e.pos, message: "element labels are not allowed in lexer rules")
+    var message := ""
+    case e.body of
+        RuleRef(name):
+            message := "parser rule '{name}' cannot be used in lexer rule '{r.name}'"
+        TokenRef(name):
+            if name = "EOF" then
+                message := "'EOF' cannot be used in lexer rules"
+            else if name in c.declared then
+                let use := "cannot be used in lexer rule '{r.name}'"
+                message := "token '{name}' has no lexer rule and {use}"
+            else if not isLexerRule(c, name) then
+                message := "undefined lexer rule '{name}'"
+        Negation(inner):
+            if not canNegate(inner, inLexer: true) then
+                let what := "single characters, ranges and character sets"
+                message := "'~' in lexer rules applies only to {what}"
+        else: pass
+    if message <> "" then
+        error(var c.d, e.pos, message: message)
+
+{ Checks the predicates and actions in `a`. Those of a lexer rule aren't part of what its
+  automaton matches, so they can only be around it. }
+procedure checkHooks(var c: Checker, r: Rule, a: Alternative)
+    var allowed: Set[Integer] := []
+    let items := elements(a)
+    for e in items do
+        if not (e.body is Predicate(_)) then
+            break
+        add(var allowed, e.id)
+    if length(items) > 0 and items[length(items) - 1].body is Action(_) then
+        add(var allowed, items[length(items) - 1].id)
+    for e in allExprs(a.body) do
+        if isHook(e) and r.isLexer and r.isFragment then
+            error(var c.d, e.pos, message: "hooks are not allowed in fragment rules")
+        else if isHook(e) and r.isLexer and not (e.id in allowed) then
+            let place := (
+                if e.body is Action(_) then "an action in a lexer rule must be the last element of an alternative" else "a predicate in a lexer rule must be at the start of an alternative"
+            )
+            error(var c.d, e.pos, message: place)
+
+{ The hooks are Pasthon routines, so their names have to fit. }
+procedure checkHookNames(var c: Checker)
+    for inLexer in [true, false] do
+        let hooks := hooksOf(c.g, inLexer: inLexer)
+        for hook in concat(hooks.predicates, hooks.actions) do
+            if isLexerName(hook.name) or find(hook.name, sub: "_") is Some(_) then
+                let need := "must be written as a routine's, as in 'isTypeName'"
+                error(var c.d, hook.pos, message: "the name of hook '{hook.name}' {need}")
+        for hook in hooks.actions do
+            if numberOf(hooks.predicates, hook.name) >= 0 then
+                let message := "hook '{hook.name}' is used as a predicate and as an action"
+                error(var c.d, hook.pos, message: message)
+
+{ The alternatives of a rule have labels or none has, and no two the same. }
+procedure checkLabels(var c: Checker, r: Rule)
+    var seen: Set[String] := []
+    var labelled := 0
+    for a in r.alternatives do
+        if a.label <> "" then
+            inc(var labelled)
+            if a.label in seen then
+                let message := "duplicate alternative label '{a.label}' in rule '{r.name}'"
+                error(var c.d, a.labelPos, message: message)
+            add(var seen, a.label)
+    if labelled > 0 and labelled < length(r.alternatives) then
+        for a in r.alternatives do
+            if a.label = "" then
+                let need := "so this alternative needs a label too"
+                let message := "rule '{r.name}' has labelled alternatives, {need}"
+                error(var c.d, a.pos, message: message)
+
+procedure checkCommands(var c: Checker, r: Rule, a: Alternative)
+    for command in a.commands do
+        if r.isFragment then
+            let message := "lexer commands are not allowed on fragment rules"
+            error(var c.d, command.pos, message: message)
+        let name := command.argument
+        if command.kind = LexerCommandKind.Channel and name <> "HIDDEN" then
+            let message := "unknown channel '{name}' (only HIDDEN is supported)"
+            error(var c.d, command.pos, message: message)
+        if command.kind = LexerCommandKind.TokenType and not isTokenName(c, name) then
+            error(var c.d, command.pos, message: "undefined token '{name}' in 'type()'")
+
+procedure checkRules(var c: Checker)
+    for r in c.g.rules do
+        if not r.isLexer then
+            checkLabels(var c, r)
+        for a in r.alternatives do
+            checkHooks(var c, r, a)
+            if r.isLexer then
+                if a.label <> "" then
+                    let message := "alternative labels are not allowed in lexer rules"
+                    error(var c.d, a.labelPos, message: message)
+                if a.hasAssoc then
+                    error(var c.d, a.pos, message: "'<assoc>' is not allowed in lexer rules")
+                checkCommands(var c, r, a)
+            else if length(a.commands) > 0 then
+                let message := "lexer commands are only allowed in lexer rules"
+                error(var c.d, a.commands[0].pos, message: message)
+            for e in allExprs(a.body) do
+                if r.isLexer then
+                    checkLexerExpr(var c, r, e)
+                else
+                    checkParserExpr(var c, e)
+
+type
+    Visit = (New, OnPath, Done)
+
+procedure visitLexerRule(var c: Checker, i: Integer, var visits: List[Visit])
+    visits[i] := Visit.OnPath
+    for a in c.g.rules[i].alternatives do
+        for e in allExprs(a.body) do
+            if e.body is TokenRef(name) then
+                if isLexerRule(c, name) then
+                    let k := c.rules[name]
+                    if visits[k] = Visit.OnPath then
+                        error(var c.d, e.pos, message: "lexer rule '{name}' refers to itself")
+                    else if visits[k] = Visit.New then
+                        visitLexerRule(var c, k, var visits)
+    visits[i] := Visit.Done
+
+{ Lexer rules are parts of one automaton, so they can't recurse. }
+procedure checkLexerRecursion(var c: Checker)
+    var visits := for _ in c.g.rules do Visit.New
+    for i := 0 to length(c.g.rules) - 1 do
+        let r := c.g.rules[i]
+        if r.isLexer and visits[i] = Visit.New and getOr(c.rules, r.name, default: -1) = i then
+            visitLexerRule(var c, i, var visits)
+
+{ ----------------------------------------------------------------------- empty matches }
+
+function matchesEmpty(e: Expr, inLexer: Boolean, emptyRules: Set[String]): Boolean
+    case e.body of
+        Sequence(items): return all(iter(items), x => matchesEmpty(x, inLexer, emptyRules))
+        Choice(items): return any(iter(items), x => matchesEmpty(x, inLexer, emptyRules))
+        Optional(_): return true
+        Loop(x): return not x.once or matchesEmpty(x.inner, inLexer, emptyRules)
+        RuleRef(name): return name in emptyRules
+        Predicate(_): return true
+        Action(_): return true
+        { tokens the parser sees are never empty }
+        TokenRef(name): return inLexer and name in emptyRules
+        else: return false
+
+{ The rules that can match the empty input. }
+function findEmptyRules(g: Grammar): Set[String]
+    var found: Set[String] := []
+    var before := -1
+    while length(found) > before do
+        before := length(found)
+        for r in g.rules do
+            for a in r.alternatives do
+                if matchesEmpty(a.body, r.isLexer, found) then
+                    add(var found, r.name)
+    return found
+
+procedure checkEmpty(var c: Checker)
+    let emptyRules := findEmptyRules(c.g)
+    for r in c.g.rules do
+        if r.isLexer and not r.isFragment and r.name in emptyRules then
+            error(var c.d, r.pos, message: "lexer rule '{r.name}' can match empty input")
+        for a in r.alternatives do
+            for e in allExprs(a.body) do
+                if e.body is Loop(x) then
+                    if matchesEmpty(x.inner, r.isLexer, emptyRules) then
+                        error(var c.d, e.pos, message: "loop body can match empty input")
+
+{ ----------------------------------------------------------------------- unused names }
+
+function usedNames(g: Grammar): Set[String]
+    var used: Set[String] := []
+    for r in g.rules do
+        for a in r.alternatives do
+            for e in allExprs(a.body) do
+                case e.body of
+                    RuleRef(name): add(var used, name)
+                    TokenRef(name): add(var used, name)
+                    else: pass
+            for command in a.commands do
+                if command.kind = LexerCommandKind.TokenType then
+                    add(var used, command.argument)
+    if g.indentation is Some(block) then
+        add(var used, block.indent.value)
+        add(var used, block.dedent.value)
+    return used
+
+{ The parser rules that rule `start` uses, itself included. }
+function reachable(c: Checker, start: Integer): Set[String]
+    var reached: Set[String] := [c.g.rules[start].name]
+    var todo := [start]
+    while length(todo) > 0 do
+        let r := c.g.rules[todo[length(todo) - 1]]
+        removeLast(var todo)
+        for a in r.alternatives do
+            for e in allExprs(a.body) do
+                if e.body is RuleRef(name) then
+                    if not (name in reached) and name in c.rules then
+                        add(var reached, name)
+                        add(var todo, c.rules[name])
+    return reached
+
+procedure checkUnused(var c: Checker)
+    let used := usedNames(c.g)
+    for r in c.g.rules do
+        if r.isFragment and not (r.name in used) then
+            warning(var c.d, r.pos, message: "fragment '{r.name}' is never used")
+    for t in c.g.tokens do
+        if t.value in c.declared and not (t.value in used) then
+            warning(var c.d, t.pos, message: "token '{t.value}' is declared but never used")
+    for i := 0 to length(c.g.rules) - 1 do
+        if not c.g.rules[i].isLexer then
+            let start := c.g.rules[i].name
+            let reached := reachable(c, i)
+            for r in c.g.rules do
+                if not r.isLexer and not r.isFragment and not (r.name in reached) then
+                    let message := "rule '{r.name}' is not reachable from start rule '{start}'"
+                    warning(var c.d, r.pos, message: message)
+            return
+
+{ ----------------------------------------------------------------------- indentation }
+
+procedure checkAddedToken(var c: Checker, key: String, s: Setting)
+    if s.value <> "" and not (s.value in c.declared) then
+        let problem := (
+            if isLexerRule(c, s.value) then "must be declared in 'tokens \{ }', not as a lexer rule" else "is not declared; add it to 'tokens \{ }'"
+        )
+        error(var c.d, s.pos, message: "'{key}' token '{s.value}' {problem}")
+
+procedure checkIndentation(var c: Checker)
+    if c.g.indentation is Some(block) then
+        for s in [
+            Pair(first: "newline", second: block.newline),
+            Pair(first: "indent", second: block.indent),
+            Pair(first: "dedent", second: block.dedent),
+        ] do
+            if s.second.value = "" then
+                let message := "'indentation' block needs a '{s.first}' setting"
+                error(var c.d, block.pos, message: message)
+        let newline := block.newline.value
+        if newline <> "" and (not isLexerRule(c, newline) or isFragmentRule(c, newline)) then
+            let need := "'newline' must name a lexer rule that is not a fragment"
+            error(var c.d, block.newline.pos, message: "{need}, but '{newline}' is not one")
+        checkAddedToken(var c, "indent", block.indent)
+        checkAddedToken(var c, "dedent", block.dedent)
+        if block.indent.value <> "" and block.indent.value = block.dedent.value then
+            let message := "'indent' and 'dedent' must be different tokens"
+            error(var c.d, block.dedent.pos, message: message)
+        if not (block.tabs.value in ["", "expand", "strict", "error"]) then
+            error(var c.d, block.tabs.pos, message: "'tabs' must be expand, strict or error")
+
+{ ----------------------------------------------------------------------- modes }
+
+{ The literals in parser rules. }
+function usedLiterals(g: Grammar): Set[String]
+    var found: Set[String] := []
+    for r in g.rules do
+        if not r.isLexer then
+            for a in r.alternatives do
+                for e in allExprs(a.body) do
+                    if e.body is Literal(text) then
+                        add(var found, text)
+    return found
+
+{ What is wrong with `t` in a mode, or "". }
+function modeTokenProblem(c: Checker, t: ModeToken, isTransition: Boolean): String
+    if t.isLiteral then
+        if t.name in usedLiterals(c.g) then
+            return ""
+        return "literal {quotedLiteral(t.name)} is not used in any parser rule"
+    let isMode := t.name in modeNames(c.g)
+    if isLexerRule(c, t.name) then
+        if isFragmentRule(c, t.name) then
+            return "fragment '{t.name}' makes no token, so it can't be in a mode"
+        return if isMode then "'{t.name}' is both a mode and a lexer rule" else ""
+    if isMode and not isTransition then
+        return ""
+    if isMode then
+        return "'on' takes tokens, and '{t.name}' is a mode"
+    return "undefined lexer rule '{t.name}'"
+
+procedure checkMode(var c: Checker, m: Mode)
+    var changing: Set[String] := []
+    for item in m.items do
+        for t in item.tokens do
+            let problem := modeTokenProblem(c, t, item.isTransition)
+            if problem <> "" then
+                error(var c.d, t.pos, message: problem)
+            if item.isTransition then
+                let key := if t.isLiteral then quotedLiteral(t.name) else t.name
+                if key in changing then
+                    error(var c.d, t.pos, message: "mode '{m.name}' has two 'on's for {key}")
+                add(var changing, key)
+        if item.isTransition and item.target = "" and m.name = DefaultMode then
+            let message := "'pop' in mode '{DefaultMode}', which has no mode to go back to"
+            error(var c.d, item.pos, message: message)
+        if item.target <> "" and not (item.target in modeNames(c.g)) then
+            error(var c.d, item.pos, message: "undefined mode '{item.target}'")
+
+{ The modes that the lexer can get into. }
+function enteredModes(g: Grammar): List[String]
+    var entered := [DefaultMode]
+    var i := 0
+    while i < length(entered) do
+        for name in concat([entered[i]], includedModes(g, entered[i])) do
+            if modeNamed(g, name) is Some(m) then
+                for item in m.items do
+                    if item.target <> "" and not (item.target in entered) then
+                        add(var entered, item.target)
+        inc(var i)
+    return entered
+
+function predicateCount(g: Grammar, v: TokenVocabulary, mode: ModeContent): Integer
+    var names: Set[String] := []
+    for kind in mode.kinds do
+        if v.tokens[kind].source = TokenSource.LexerRule then
+            for a in g.rules[v.tokens[kind].rule].alternatives do
+                for e in elements(a) do
+                    if e.body is Predicate(name) then
+                        add(var names, name)
+    return length(names)
+
+procedure checkModes(var c: Checker)
+    var seen: Set[String] := []
+    for m in c.g.modes do
+        if m.name in seen then
+            error(var c.d, m.pos, message: "duplicate mode '{m.name}'")
+        add(var seen, m.name)
+        checkMode(var c, m)
+    if hasErrors(c.d) then
+        return
+    let entered := enteredModes(c.g)
+    for m in c.g.modes do
+        if not (m.name in entered) then
+            let isIncluded := any(iter(entered), x => m.name in includedModes(c.g, x))
+            if not isIncluded then
+                warning(var c.d, m.pos, message: "mode '{m.name}' is never entered")
+    let v := vocabulary(c.g)
+    let contents := modeContents(c.g, v)
+    for i := 0 to length(contents) - 1 do
+        if predicateCount(c.g, v, contents[i]) > MaxPredicates then
+            let name := modeNames(c.g)[i]
+            let message := "mode '{name}' has more than {MaxPredicates} predicates in lexer rules"
+            error(var c.d, c.g.pos, message: message)
+
+{ Reports what is wrong with `g` to `d`. }
+export procedure checkGrammar(g: Grammar, var d: Diagnostics)
+    var c := Checker(g: g, rules: [:], declared: [:], d: d)
+    checkDeclarations(var c)
+    checkOptions(var c)
+    checkRules(var c)
+    checkLexerRecursion(var c)
+    checkEmpty(var c)
+    checkUnused(var c)
+    checkIndentation(var c)
+    checkHookNames(var c)
+    checkModes(var c)
+    d := c.d

@@ -1,0 +1,7 @@
+typedef int T;
+int f() {
+  { typedef char U; U u; }
+  U * u;
+  U u;
+  T t;
+}

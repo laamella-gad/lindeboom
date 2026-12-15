@@ -1,0 +1,61 @@
+unit Shapes
+
+{ Shapes and what they measure. }
+
+uses Math, Strings from "../std"
+
+type
+    export Shape = (Circle | Rect)
+
+    export Circle = record
+        export radius: Real
+    { end record Circle }
+
+    Rect = record
+        width: Real := 1.0
+        height: Real
+
+    Color = (Red, Green, deprecated Blue)
+
+const
+    Sides = [3, 4, 5]
+
+{ The area of `s`. }
+export function area(s: Shape): Real
+    requires true
+    return case s of
+        Circle(c): pi * c.radius * c.radius
+        Rect(r): r.width * r.height
+{ end function area }
+
+operator function compare(a, b: Shape): Order
+    let x := area(a)
+    return if x < area(b) then Order.Less else if x > area(b) then Order.Greater else Order.Equal
+
+export function describe(shapes: List[Shape], var seen: Integer): String
+    var names := for s in shapes do if s is Circle(_) then "circle" else continue
+    let total := for i := 1 to 3 do for j in Sides do i * j
+    seen := seen + length(names)
+    let text := """
+        {join(names, separator: ", ")}: {seen:4}
+          and {length(total)} more \{ not a placeholder }
+        """
+    defer
+        pass
+    for k := length(names) downto 1 do
+        if k mod 2 = 0 and not (k in [1..3]) then
+            continue
+        else if k = 1 then
+            break
+    case seen of
+        0, 1..2: return text
+        else: return "{seen:08}"
+
+external "libm"
+    function cbrt(x: Real): Real name "cbrt"
+{ end external }
+
+test "areas"
+    let f := (a, b) => a + b
+    assert f(1, 2) = 3, "sums"
+    assert deref(new(Circle(radius: 1.0))).radius = 1.0

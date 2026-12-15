@@ -1,0 +1,206 @@
+unit LindeboomDiagnostics
+
+{ Error and warning messages with source positions. }
+
+uses Strings
+
+type
+    export Severity = (Error, Warning)
+
+    { A place in a source, from line 1 and column 1; columns count characters. }
+    export SourcePos = record
+        export line: Integer
+        export column: Integer
+
+    { What a syntax error is about, for a program that words the message itself. Token
+      kinds are places in the grammar's enum of them. }
+    export SyntaxError = record
+        export pos: SourcePos
+        { The default message. }
+        export message: String
+        { False for an error from the lexer, which has no token. }
+        export hasToken: Boolean := false
+        { The kind of the token found. }
+        export found: Integer := 0
+        { Its text; for an error from the lexer, the character that starts no token, if
+          that is the error. }
+        export text: String := ""
+        { The kinds that could have come there, the end of the input last. }
+        export expected: List[Integer] := []
+        { The rules being parsed, outermost first. }
+        export rules: List[String] := []
+
+    export Diagnostic = record
+        export fileName: String
+        export severity: Severity
+        export pos: SourcePos
+        export message: String
+        { For a syntax error, the same as data. }
+        export syntax: Option[SyntaxError]
+
+    export Diagnostics = record
+        export fileName: String
+        { In the order they were found; `sorted` gives them in source order. }
+        export items: List[Diagnostic]
+
+operator function compare(a, b: SourcePos): Order
+    let x := if a.line = b.line then a.column else a.line
+    let y := if a.line = b.line then b.column else b.line
+    return if x < y then Order.Less else if x > y then Order.Greater else Order.Equal
+
+{ No diagnostics yet, for the source named `fileName`. }
+export function diagnostics(fileName: String): Diagnostics
+    return Diagnostics(fileName: fileName, items: [])
+
+procedure report(
+    var d: Diagnostics,
+    severity: Severity,
+    pos: SourcePos,
+    message: String,
+    syntax: Option[SyntaxError],
+)
+    add(var d.items, Diagnostic(
+        fileName: d.fileName,
+        severity: severity,
+        pos: pos,
+        message: message,
+        syntax: syntax,
+    ))
+
+export procedure error(var d: Diagnostics, pos: SourcePos, message: String)
+    report(var d, Severity.Error, pos, message, None)
+
+export procedure warning(var d: Diagnostics, pos: SourcePos, message: String)
+    report(var d, Severity.Warning, pos, message, None)
+
+{ Adds a syntax error with its default message. }
+export procedure syntaxError(var d: Diagnostics, e: SyntaxError)
+    report(var d, Severity.Error, e.pos, e.message, Some(e))
+
+{ `d` with each syntax error in the words of `wording`. }
+export function reworded(d: Diagnostics, wording: function(SyntaxError): String): Diagnostics
+    for i := 0 to length(d.items) - 1 do
+        if d.items[i].syntax is Some(e) then
+            d.items[i].message := wording(e)
+    return d
+
+export function errorCount(d: Diagnostics): Integer
+    var n := 0
+    for x in d.items do
+        if x.severity = Severity.Error then
+            inc(var n)
+    return n
+
+export function hasErrors(d: Diagnostics): Boolean
+    return errorCount(d) > 0
+
+{ The diagnostics in source order; those at one position as they were found. }
+export function sorted(d: Diagnostics): List[Diagnostic]
+    var items := d.items
+    sort(var items, key: x => x.pos)
+    return items
+
+{ `file:line:column: severity: message`. }
+export function toString(d: Diagnostic): String
+    let severity := if d.severity = Severity.Error then "error" else "warning"
+    return "{d.fileName}:{d.pos.line}:{d.pos.column}: {severity}: {d.message}"
+
+{ ----------------------------------------------------------------------- characters }
+
+{ The number of bytes of the UTF-8 character at offset `i` of `source`, or 0 if there is
+  no valid one. }
+export function utf8Length(source: List[Byte], i: Integer): Integer
+    let first := Integer(source[i])
+    let size := (
+        if first < $80 then 1 else if first >= $C2
+        and first < $E0 then 2 else if first >= $E0
+        and first < $F0 then 3 else if first >= $F0
+        and first < $F5 then 4 else 0
+    )
+    if size = 0 or i + size > length(source) then
+        return 0
+    for k := i + 1 to i + size - 1 do
+        if (Integer(source[k]) and $C0) <> $80 then
+            return 0
+    if size > 2 then
+        let second := Integer(source[i + 1])
+        if (first = $E0 and second < $A0) or (first = $ED and second > $9F) then
+            return 0
+        if (first = $F0 and second < $90) or (first = $F4 and second > $8F) then
+            return 0
+    return size
+
+{ The text of `source` from offset `start` to `stop`, not included. Bytes that aren't
+  UTF-8 are U+FFFD in it. }
+export function textOf(source: List[Byte], start, stop: Integer): String
+    return fromBytes(for i := start to stop - 1 do source[i])
+
+function hexByte(b: Integer): String
+    return upperCase(hexText(b, digits: 2))
+
+{ A character as it is written inside single quotes: control characters, quotes and
+  backslashes as escapes. }
+export function escapedChar(c: Char): String
+    let code := Integer(c)
+    return case c of
+        '\n': "\\n"
+        '\r': "\\r"
+        '\t': "\\t"
+        '\'': "\\'"
+        '\\': "\\\\"
+        else: if code < 32 or code = 127 then "\\x{hexByte(code)}" else "{c}"
+
+{ `text` in single quotes for a message: escaped, bytes that aren't UTF-8 as `\xHH`, and
+  cut off with `...` after `limit` characters. }
+export function quoted(text: List[Byte], limit: Integer := 20): String
+    var parts := ["'"]
+    var i := 0
+    var count := 0
+    while i < length(text) and count < limit do
+        let size := utf8Length(text, i)
+        if size = 0 then
+            add(var parts, "\\x{hexByte(Integer(text[i]))}")
+        else
+            for c in textOf(text, i, i + size) do
+                add(var parts, escapedChar(c))
+        i := i + max(size, 1)
+        inc(var count)
+    if i < length(text) then
+        add(var parts, "...")
+    add(var parts, "'")
+    return join(parts)
+
+{ What is wrong with the character at offset `i` of `source`, which starts no token. }
+export function describedChar(source: List[Byte], i: Integer): String
+    let size := utf8Length(source, i)
+    if size = 0 then
+        return "invalid UTF-8 byte 0x{hexByte(Integer(source[i]))}"
+    var parts: List[String] := []
+    for c in textOf(source, i, i + size) do
+        add(var parts, escapedChar(c))
+    return "unexpected character '{join(parts)}'"
+
+test "diagnostics come in source order"
+    var d := diagnostics("f")
+    error(var d, SourcePos(line: 2, column: 1), message: "b")
+    warning(var d, SourcePos(line: 1, column: 9), message: "a")
+    error(var d, SourcePos(line: 2, column: 1), message: "c")
+    let lines := for x in sorted(d) do toString(x)
+    assert lines = ["f:1:9: warning: a", "f:2:1: error: b", "f:2:1: error: c"]
+    assert errorCount(d) = 2
+
+test "syntax errors can be reworded"
+    var d := diagnostics("f")
+    let pos := SourcePos(line: 1, column: 1)
+    error(var d, pos, message: "plain")
+    syntaxError(var d, SyntaxError(pos: pos, message: "default", text: "x"))
+    let messages := for x in reworded(d, e => "bad {e.text}").items do x.message
+    assert messages = ["plain", "bad x"]
+
+test "characters in messages"
+    assert quoted(bytes("a\n'\\é")) = "'a\\n\\'\\\\é'"
+    assert quoted([$61, $FF, $01]) = "'a\\xFF\\x01'"
+    assert quoted(bytes("abcdef"), limit: 3) = "'abc...'"
+    assert describedChar([$C3], 0) = "invalid UTF-8 byte 0xC3"
+    assert describedChar(bytes("é"), 0) = "unexpected character 'é'"
+    assert utf8Length([$ED, $A0, $80], 0) = 0 and utf8Length(bytes("😀"), 0) = 4

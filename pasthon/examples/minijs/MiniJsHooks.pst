@@ -1,0 +1,29 @@
+unit MiniJsHooks
+
+{ The hooks of minijs.ldb. }
+
+uses LindeboomLexer from "../../runtime", LindeboomParser from "../../runtime", MiniJsTree
+
+{ `/` divides after something that ends an expression. After any other token, or at the
+  start, it starts a regular expression. }
+export function canStartRegex(lexer: Lexer): Boolean
+    if lastToken(lexer) is Some(t) then
+        return not (MiniJsTokenKind(t.kind) in [
+            MiniJsTokenKind.ID,
+            MiniJsTokenKind.NUMBER,
+            MiniJsTokenKind.STRING,
+            MiniJsTokenKind.REGEX,
+            MiniJsTokenKind.RParen,
+            MiniJsTokenKind.RBracket,
+            MiniJsTokenKind.RBrace,
+            MiniJsTokenKind.Backtick,
+        ])
+    return true
+
+{ `return` and `x` in front of `++` only go on at the same line. }
+export function isSameLine(view: MiniJsView): Boolean
+    return not isOnNewLine(view)
+
+{ A statement can do without its `;` at the end of a line, of a block and of the file. }
+export function canEndHere(view: MiniJsView): Boolean
+    return isOnNewLine(view) or look(view, 1) in [MiniJsTokenKind.RBrace, MiniJsTokenKind.EOF]

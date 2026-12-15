@@ -1,0 +1,53 @@
+unit Hooks
+
+{ The hooks that a grammar names: routines of a unit that its author writes. `&name` is a
+  predicate and `@name` an action. }
+
+uses GrammarModel, Identifiers, LindeboomDiagnostics from "../runtime"
+
+type
+    { A hook, where the grammar names it first. }
+    export Hook = record
+        export name: String
+        export pos: SourcePos
+
+    { The hooks of the lexer rules or of the parser rules, each once. Their places are
+      their numbers. }
+    export HookList = record
+        export predicates: List[Hook]
+        export actions: List[Hook]
+
+export function isEmpty(hooks: HookList): Boolean
+    return length(hooks.predicates) = 0 and length(hooks.actions) = 0
+
+{ The place of the hook called `name`, or -1. }
+export function numberOf(hooks: List[Hook], name: String): Integer
+    for i := 0 to length(hooks) - 1 do
+        if hooks[i].name = name then
+            return i
+    return -1
+
+{ The hooks in the lexer rules, or those in the parser rules. }
+export function hooksOf(g: Grammar, inLexer: Boolean): HookList
+    var found := HookList(predicates: [], actions: [])
+    for r in g.rules do
+        if r.isLexer = inLexer then
+            for a in r.alternatives do
+                for e in allExprs(a.body) do
+                    case e.body of
+                        Predicate(name):
+                            if numberOf(found.predicates, name) < 0 then
+                                add(var found.predicates, Hook(name: name, pos: e.pos))
+                        Action(name):
+                            if numberOf(found.actions, name) < 0 then
+                                add(var found.actions, Hook(name: name, pos: e.pos))
+                        else: pass
+    return found
+
+export function hasHooks(g: Grammar): Boolean
+    return not isEmpty(hooksOf(g, inLexer: true)) or not isEmpty(hooksOf(g, inLexer: false))
+
+{ The unit with the hooks: option `hooks`, or the grammar's name and `Hooks`. }
+export function hooksUnit(g: Grammar): String
+    let name := option(g, "hooks")
+    return if name <> "" then name else "{capitalized(g.name)}Hooks"

@@ -1,7 +1,7 @@
 ---
 id: 30
 title: Grammar hooks in a Nim file
-status: open
+status: done
 labels: [grammar, parser, lexer]
 depends: [17]
 ---
@@ -208,3 +208,5 @@ predicates read.
       and rebuilt
 - [ ] README: hooks file, hook kinds, `lindeboom parse` needing `nim` for
       grammars with hooks; remove "actions" from the unsupported list
+
+Built in the Pasthon version only (#31, #36); the Nim version gets bug fixes only.
