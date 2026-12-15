@@ -12,6 +12,16 @@ type
 export function initialState(): FileKind
     return FileKind(isUnit: false)
 
+{ The words that start a statement or declaration, which start a line again inside an
+  unclosed bracket: the line is then parsed, and the bracket reported where it is. }
+export function restartsLine(kind: PasthonTokenKind): Boolean
+    case kind of
+        Var, Let, If, While, For, Repeat, Case, Defer, Break, Continue, Pass, Return, Assert:
+            return true
+        Function, Procedure, Type, Const, External, Test, Export, Unsafe, Uses, Program, Unit:
+            return true
+        else: return false
+
 { Whether the header says `unit`, after parsing. }
 export function isUnit(state: FileKind): Boolean
     return state.isUnit

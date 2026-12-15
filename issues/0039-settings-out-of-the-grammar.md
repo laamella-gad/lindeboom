@@ -1,7 +1,7 @@
 ---
 id: 39
 title: Move what isn't about the language out of the grammar, into the hooks unit
-status: open
+status: done
 labels: [pasthon, grammar]
 depends: [36]
 ---
@@ -68,12 +68,32 @@ names, where they can be written in Pasthon and checked by the compiler.
 - `restart` and the `state` options go from `Ldb.ldb`'s reader; an old grammar that
   has them gets an error that says where they went.
 
-- [ ] Decide how the generated code learns the state types (above).
-- [ ] `restartsLine` in the hooks unit, used by the indentation filter; drop
+- [x] Decide how the generated code learns the state types (above).
+- [x] `restartsLine` in the hooks unit, used by the indentation filter; drop
       `restart` from the reader with an error that points to the hooks unit.
-- [ ] State types from the hooks unit; drop the `state` and `lexerState` options
+- [x] State types from the hooks unit; drop the `state` and `lexerState` options
       the same way.
-- [ ] Move `examples/pasthon` and `examples/minic` over; the Pasthon grammar's
+- [x] Move `examples/pasthon` and `examples/minic` over; the Pasthon grammar's
       results (#37) must stay the same.
-- [ ] Update `pasthon/README.md` (Hooks, Indentation: restarting lines) and the
+- [x] Update `pasthon/README.md` (Hooks, Indentation: restarting lines) and the
       golden files.
+
+## Done (2026-12-15)
+
+- The state types come from the hooks unit's own headings: `initialState(): T` and
+  `initialLexerState(): T`. No new type names are needed; the generator finds the
+  headings in the unit's text, as `pst fmt` writes them (`withHooksUnit` in
+  `Hooks.pst`, called from the tool's `load`), as it already looked for the hooks.
+- `restartsLine(kind)` in the hooks unit: the generated lexer gets a
+  `restartKinds()` that asks it for every token kind, and uses the `<Name>Tree`
+  unit for the kinds. Recovery by lines is on when the unit has it. A grammar with
+  it but no `indentation` block gets a warning.
+- `restart` in the grammar, and the options `state` and `lexerState`, are errors
+  that say what to write instead.
+- `examples/pasthon` and `examples/minic` moved over. The Pasthon grammar gives the
+  same diagnostics as before on Turbo Pasthon's 799 test files and the 3,000
+  damaged ones; the suite passes. `hooked.txt` has cases for `restartsLine` (with
+  an unclosed bracket in a block, and a valid line break inside brackets), for it
+  without indentation, and for `restart` in the grammar.
+- The option `hooks` (the hooks unit's name) stays in the grammar: it says where
+  the unit is, so it can't be in it.

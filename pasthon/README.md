@@ -95,8 +95,8 @@ else
 
 A `ParseResult` has the `tree`, the `diagnostics` and, new here, the `hidden` tokens
 (those on the hidden channel, such as comments), which the tree leaves out: what a
-formatter needs to keep them. A grammar with a `state` option (see Hooks) also gets
-a `parse<Rule>(source, var state)` that starts from and leaves the given state.
+formatter needs to keep them. A grammar whose hooks have a state (see Hooks) also
+gets a `parse<Rule>(source, var state)` that starts from and leaves the given state.
 
 The parse functions take a `cache: ref PredictionCache`. What prediction has worked
 out is kept there, and it is the same for every input of the grammar: a program that
@@ -184,9 +184,12 @@ export procedure declareVariable(view: MiniCView, n: MiniCNode, var state: Scope
 last one matched), `lookText(view, k)` its text, and `isAdjacent(view)`,
 `isOnNewLine(view)` and `hiddenBefore(view)` say what is between tokens.
 
-`options { state = T; }` gives the parser's hooks a state of type `T`, from
-`initialState(): T` in the hooks unit; `lexerState` does the same for the lexer's
-hooks, with `initialLexerState()`. Without them, hooks take no state.
+The parser's hooks have a state when the hooks unit has `initialState(): T`, which
+makes the first one; its type `T` is the state's. `initialLexerState(): T` does the
+same for the lexer's hooks. Without them, hooks take no state. The generator finds
+these headings, and that of `restartsLine` (below), as `pst fmt` writes them: on a line
+of their own, starting with `export function`. The grammar doesn't name the types: what
+the hooks unit says in Pasthon, it needn't say again.
 
 `check` and `gen` say which hooks the unit lacks, at the place in the grammar that
 names them, with the heading each needs; the generated code has the same as a comment
@@ -209,23 +212,22 @@ state is then the one it started with again.
 ## Indentation: restarting lines
 
 Inside brackets, newlines don't count, so an unclosed `(` makes the rest of the file
-one line, and one error at the end. `restart` names tokens that start a line again
-when they come first on a line that isn't indented further than the block it is in:
+one line, and one error at the end. A valid file doesn't need more, so this is no part
+of the grammar but of its hooks unit: `restartsLine` says which tokens start a line
+again when they come first on a line that isn't indented further than the block it is
+in:
 
-```antlr
-indentation {
-  newline  = NEWLINE;
-  indent   = INDENT;
-  dedent   = DEDENT;
-  brackets = '(' ')', '[' ']';
-  restart  = 'var', 'let', 'if', 'while', 'return';
-}
+```pasthon
+export function restartsLine(kind: PasthonTokenKind): Boolean
+    return kind in [PasthonTokenKind.Var, PasthonTokenKind.Let, PasthonTokenKind.If]
 ```
 
 The filter then closes the brackets that are open, and the parser reports them where
-they are. It also recovers by lines in a grammar with `restart`: after an error in a
+they are. With `restartsLine` the parser also recovers by lines: after an error in a
 rule that ends with a newline, it skips to the end of the line, or past the indented
-block that follows, and goes on there.
+block that follows, and goes on there. It takes an `indentation` block; a grammar
+without one gets a warning. Like any hook, it needs the Pasthon compiler for
+`lindeboom-pst parse`.
 
 The width of a line's indentation is measured from the spaces and tabs it starts with,
 whatever tokens they are part of.
@@ -242,7 +244,7 @@ version's, as the recorded cases check. Where they differ:
 - Text that isn't valid UTF-8 is shown with U+FFFD in messages and `text(n)`; the
   byte offsets are those of the input.
 - `reworded` stands for the `formatter` argument.
-- The modes, hooks, `restart` and `hidden` above are new.
+- The modes, hooks, `restartsLine` and `hidden` above are new.
 
 ## Pasthon's own grammar
 

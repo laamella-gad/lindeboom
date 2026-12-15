@@ -156,19 +156,12 @@ export function hookHeadings(g: Grammar): List[Pair[Hook, String]]
     var result: List[Pair[Hook, String]] := []
     for inLexer in [true, false] do
         let hooks := hooksOf(g, inLexer: inLexer)
-        let state := option(g, if inLexer then "lexerState" else "state")
+        let state := if inLexer then g.lexerState else g.parserState
         for isPredicate in [true, false] do
             let view := if inLexer then lexerView(isPredicate) else parserView(unitPrefix(g), isPredicate)
             for hook in if isPredicate then hooks.predicates else hooks.actions do
                 let heading := hookHeading(hook, isPredicate, view: view, state: state)
                 add(var result, Pair(first: hook, second: heading))
-    for o in g.options do
-        let maker := (
-            if o.name = "state" then "initialState" else if o.name = "lexerState" then "initialLexerState" else ""
-        )
-        if maker <> "" then
-            let hook := Hook(name: maker, pos: o.pos)
-            add(var result, Pair(first: hook, second: "function {maker}(): {o.value}"))
     return result
 
 { The comment at the call of `hook`, for who gets a compiler's error there. }
@@ -192,7 +185,7 @@ procedure addHookedLexer(
     grammarFile: String,
 )
     let unitName := hooksUnit(g)
-    let stateType := option(g, "lexerState")
+    let stateType := g.lexerState
     let hasState := stateType <> ""
     line(var lines, 1, text: "var lexer := lexer(Tables, source)")
     if hasState then
@@ -254,8 +247,10 @@ export function lexerUnit(
     let hooks := hooksOf(g, inLexer: true)
     var lines := unitHead("{prefix}Lexer", grammarFile)
     var own: List[String] := []
-    if not isEmpty(hooks) then
+    if not isEmpty(hooks) or g.restartsLine then
         add(var own, hooksUse(g, hooksDir))
+    if g.restartsLine then
+        add(var own, "{prefix}Tree")
     usesLines(var lines, own: own, runtime: ["Diagnostics", "Lexer"], runtimeDir: runtimeDir)
     line(var lines, 0, text: "const")
     numberLines(var lines, "Classes", tables.classes)
@@ -281,8 +276,8 @@ export function lexerUnit(
         line(var lines, 3, text: "closes: {settings.closes},")
         line(var lines, 3, text: "tabs: TabMode.{settings.tabs},")
         line(var lines, 3, text: "tabWidth: {settings.tabWidth},")
-        if length(settings.restarts) > 0 then
-            line(var lines, 3, text: "restarts: {numberList(settings.restarts)},")
+        if g.restartsLine then
+            line(var lines, 3, text: "restarts: restartKinds(),")
         line(var lines, 2, text: ")),")
     line(var lines, 2, text: "modes: [")
     for m in tables.modes do
@@ -306,6 +301,19 @@ export function lexerUnit(
         line(var lines, 1, text: "return tokenize(Tables, source, var d)")
     else
         addHookedLexer(var lines, g, hooks, grammarFile)
+    if g.restartsLine then
+        let hook := "{hooksUnit(g)}.restartsLine"
+        for text in [
+            "",
+            "\{ The kinds of token that `{hook}` says start a line again. }",
+            "function restartKinds(): List[Integer]",
+            "    var kinds: List[Integer] := []",
+            "    for kind in {kindType} do",
+            "        if {hook}(kind) then",
+            "            add(var kinds, Integer(kind))",
+            "    return kinds",
+        ] do
+            line(var lines, 0, text: text)
     return "{join(lines, separator: "\n")}\n"
 
 { ----------------------------------------------------------------------- matching }
@@ -585,7 +593,7 @@ procedure writeEntries(var w: Writer)
         put(var w, 0, "export function parse{name}(")
         put(var w, 1, "source: List[Byte],")
         if hasState then
-            put(var w, 1, "var state: {option(w.a.g, "state")},")
+            put(var w, 1, "var state: {w.a.g.parserState},")
         put(var w, 1, "fileName: String := \"input\",")
         put(var w, 1, "cache: ref PredictionCache := predictionCache(),")
         put(var w, 0, "): {result}")
@@ -624,7 +632,7 @@ export function parserUnit(
     hooksDir: String,
 ): String
     let prefix := unitPrefix(a.g)
-    let stateType := if isEmpty(a.hooks) then "" else option(a.g, "state")
+    let stateType := if isEmpty(a.hooks) then "" else a.g.parserState
     var w := Writer(
         a: a,
         prefix: prefix,

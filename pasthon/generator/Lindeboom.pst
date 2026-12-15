@@ -66,8 +66,10 @@ function load(path: String, parser: Boolean): Result[Loaded, Integer]
     let source := readBytes(path)
     if source is Ok(text) then
         var d := diagnostics(path)
-        let read := readGrammar(text, var d)
-        if read is Some(g) then
+        if readGrammar(text, var d) is Some(read) then
+            var g := read
+            if readBytes(hooksPath(g, path)) is Ok(hooks) then
+                g := withHooksUnit(g, text: fromBytes(hooks))
             if not hasErrors(d) then
                 checkGrammar(g, var d)
             if not hasErrors(d) then

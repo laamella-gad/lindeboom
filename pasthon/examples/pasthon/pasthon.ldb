@@ -4,8 +4,6 @@
 // tree for the rules that aren't about its shape, such as what can be assigned to.
 grammar Pasthon;
 
-options { state = FileKind; }
-
 tokens { INDENT, DEDENT }
 
 indentation {
@@ -13,9 +11,6 @@ indentation {
   indent   = INDENT;
   dedent   = DEDENT;
   brackets = '(' ')', '[' ']';
-  restart  = 'var', 'let', 'if', 'while', 'for', 'repeat', 'case', 'defer', 'break',
-             'continue', 'pass', 'return', 'assert', 'function', 'procedure', 'type', 'const',
-             'external', 'test', 'export', 'unsafe', 'uses', 'program', 'unit';
 }
 
 // A string's text is a mode of its own, and so is a placeholder in it, which ends with the

@@ -29,9 +29,9 @@ function reportOf(d: Diagnostics): String
     return join(for x in sorted(d) do "{toString(x)}\n")
 
 { `report` about a grammar without what the Nim version lacks: the tokens of hooks and
-  modes, and the `restart` setting. }
+  modes. }
 function withoutNewTokens(report: String): String
-    for added in [" '&',", " '@',", " MODES,", ", restart"] do
+    for added in [" '&',", " '@',", " MODES,"] do
         report := join(split(report, separator: added))
     return join(split(report, separator: ", MODES or"), separator: " or")
 

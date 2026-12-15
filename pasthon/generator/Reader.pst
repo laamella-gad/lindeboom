@@ -173,7 +173,6 @@ procedure readIndentation(var s: State, n: LdbNode, var g: Grammar)
         dedent: unset,
         tabs: unset,
         brackets: [],
-        restart: [],
     )
     if g.indentation is Some(first) then
         error(var s.d, pos(n), message: "duplicate 'indentation' block")
@@ -202,18 +201,14 @@ procedure readIndentation(var s: State, n: LdbNode, var g: Grammar)
                                 let message := "expected the literal that closes {text(open(b))}"
                                 error(var s.d, pos(open(b)), message: message)
                 "restart":
-                    if isSome(value(x)) then
-                        let message := "'restart' takes literals, as in 'if', 'while'"
-                        error(var s.d, pos(k), message: message)
-                    for b in x.sons do
-                        if b.kind = LdbNodeKind.Bracket then
-                            if close(b) is Some(c) then
-                                error(var s.d, pos(c), message: "expected ',' between literals")
-                            let name := literalText(var s, open(b))
-                            let token := ModeToken(pos: pos(open(b)), name: name, isLiteral: true)
-                            add(var block.restart, token)
+                    let instead := "write 'restartsLine(kind)' in the hooks unit instead"
+                    error(
+                        var s.d,
+                        pos(k),
+                        message: "'restart' is no setting of the grammar: {instead}",
+                    )
                 else:
-                    let known := "(expected newline, indent, dedent, brackets, restart or tabs)"
+                    let known := "(expected newline, indent, dedent, brackets or tabs)"
                     let message := "unknown indentation setting '{text(k)}' {known}"
                     error(var s.d, pos(k), message: message)
     g.indentation := Some(block)

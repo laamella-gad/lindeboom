@@ -3,7 +3,7 @@ unit Hooks
 { The hooks that a grammar names: routines of a unit that its author writes. `&name` is a
   predicate and `@name` an action. }
 
-uses GrammarModel, Identifiers, LindeboomDiagnostics from "../runtime"
+uses GrammarModel, Identifiers, LindeboomDiagnostics from "../runtime", Strings
 
 type
     { A hook, where the grammar names it first. }
@@ -44,8 +44,30 @@ export function hooksOf(g: Grammar, inLexer: Boolean): HookList
                         else: pass
     return found
 
+{ Whether the generated code calls the hooks unit. }
 export function hasHooks(g: Grammar): Boolean
+    if g.restartsLine then
+        return true
     return not isEmpty(hooksOf(g, inLexer: true)) or not isEmpty(hooksOf(g, inLexer: false))
+
+{ `g` with what its hooks unit, whose text is `text`, declares besides the hooks: the
+  parser's state, the type `initialState()` returns; the lexer's, the type of
+  `initialLexerState()`; and whether it has `restartsLine`. Their headings are found as
+  `pst fmt` writes them, at the start of a line. }
+export function withHooksUnit(g: Grammar, text: String): Grammar
+    for l in lines(text) do
+        if startsWith(l, prefix: "export function initialState(): ") then
+            g.parserState := typeAfter(l)
+        else if startsWith(l, prefix: "export function initialLexerState(): ") then
+            g.lexerState := typeAfter(l)
+        else if startsWith(l, prefix: "export function restartsLine(") then
+            g.restartsLine := true
+    return g
+
+{ The type that the heading `l` of a function without parameters ends with. }
+function typeAfter(l: String): String
+    let rest := split(l, separator: "): ")[1]
+    return split(rest, separator: " ")[0]
 
 { The unit with the hooks: option `hooks`, or the grammar's name and `Hooks`. }
 export function hooksUnit(g: Grammar): String

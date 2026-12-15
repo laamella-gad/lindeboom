@@ -3,8 +3,6 @@
 // variables of each scope.
 grammar MiniC;
 
-options { state = Scopes; }
-
 file        : item* EOF ;
 item        : function | declaration ;
 function    : type name=ID @openScope '(' (parameter (',' parameter)*)? ')' block @closeScope ;

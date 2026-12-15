@@ -10,7 +10,7 @@
 ===== ActionHidesPreds
 ----- grammar
 grammar T;
-options { state = Number; }
+// The state is the type that initialState() returns.
 s : a+ ;
 a : @one ID &isOne # alt1 | @two ID &isTwo # alt2 ;
 ID : [a-z]+ ;
@@ -49,7 +49,7 @@ s
 ===== ActionsHidePredsInGlobalFOLLOW
 ----- grammar
 grammar T;
-options { state = Number; }
+// The state is the type that initialState() returns.
 s : e @nothing &isTrue '!' ;
 t : e @nothing &isFalse ID ;
 e : ID | ;
@@ -84,7 +84,7 @@ s
 ===== DepedentPredsInGlobalFOLLOW
 ----- grammar
 grammar T;
-options { state = Number; }
+// The state is the type that initialState() returns.
 s : @set a ;
 a : e &is99 '!' ;
 b : e &is99 ID ;
@@ -118,7 +118,7 @@ s
 ===== DependentPredNotInOuterCtxShouldBeIgnored
 ----- grammar
 grammar T;
-options { state = Number; }
+// The state is the type that initialState() returns.
 s : b ';' | b '.' ;
 b : @two a ;
 a : &isOne ID # alt1 | &isTwo ID # alt2 ;
@@ -232,7 +232,7 @@ s
 ===== Order
 ----- grammar
 grammar T;
-options { state = Number; }
+// The state is the type that initialState() returns.
 s : a @nothing a ;
 a : ID # alt1 | &isTrue ID # alt2 ;
 ID : [a-z]+ ;
@@ -332,7 +332,7 @@ file
 ===== PredicateDependentOnArg
 ----- grammar
 grammar T;
-options { state = Number; }
+// The state is the type that initialState() returns.
 s : @two a @one a ;
 a : &isOne ID # alt1 | &isTwo ID # alt2 ;
 ID : [a-z]+ ;
@@ -600,7 +600,7 @@ s
 ===== ToLeftWithVaryingPredicate
 ----- grammar
 grammar T;
-options { state = Number; }
+// The state is the type that initialState() returns.
 s : (@next a)+ ;
 a : &isEven ID # alt1 | &isOdd ID # alt2 ;
 ID : [a-z]+ ;
@@ -850,7 +850,7 @@ s
 ===== the state starts again for the second parse
 ----- grammar
 grammar T;
-options { state = Number; }
+// The state is the type that initialState() returns.
 s : @count ('$' a | '@' b) &isOnce '!' ;
 a : e ID ;
 b : e INT ID ;
@@ -1091,7 +1091,7 @@ s
 ===== lexer predicate and state
 ----- grammar
 grammar T;
-options { lexerState = Count; }
+// The state is the type that initialLexerState() returns.
 s : (ID | WORD | T)* EOF ;
 WORD : &isThird [a-z]+ | '#' ;
 ID : [a-z]+ @count ;
@@ -1256,7 +1256,7 @@ WS : [ \n]+ -> skip ;
 ----- input
 a
 ----- output
-T.ldb:2:11: error: option 'state' must name a type in the hooks unit
+T.ldb:2:11: error: option 'state' is no setting of the grammar: the type that 'initialState()' in the hooks unit returns is the state
 T.ldb:2:27: error: option 'hooks' must name a unit
 T.ldb:3:5: error: the name of hook 'IsX' must be written as a routine's, as in 'isTypeName'
 T.ldb:3:13: error: the name of hook 'is_x' must be written as a routine's, as in 'isTypeName'
@@ -1266,7 +1266,7 @@ T.ldb:3:19: error: hook 'p' is used as a predicate and as an action
 ===== missing hooks
 ----- grammar
 grammar T;
-options { state = Number; }
+// The state is the type that initialState() returns.
 s : @run &isX ID T ;
 T : &isT 't' @stop ;
 ID : [a-z]+ ;
@@ -1303,3 +1303,148 @@ a
 lindeboom: the parser with the hooks doesn't compile:
 TParser.pst:81:20: error E0300: expected Boolean, found Integer
 T.ldb:2:5 needs `function isX(view: TView): Boolean` in `THooks`.
+
+===== restartsLine
+----- grammar
+grammar T;
+tokens { INDENT, DEDENT }
+indentation {
+  newline  = NL;
+  indent   = INDENT;
+  dedent   = DEDENT;
+  brackets = '(' ')';
+}
+file : statement* EOF ;
+statement : 'let' ID '=' expr NL | 'if' expr NL INDENT statement+ DEDENT ;
+expr : ID | ID '(' (expr (',' expr)*)? ')' ;
+ID : [a-z]+ ;
+NL : '\n' ;
+WS : ' '+ -> skip ;
+----- hooks
+export function restartsLine(kind: TTokenKind): Boolean
+    return kind in [TTokenKind.Let, TTokenKind.If]
+----- input
+let a = f(b, c
+let d = e
+if d
+  let g = h(
+let i = j)
+----- output
+input:1:15: error: expected '(', ',' or ')' but found NL
+input:4:13: error: expected ')' or ID but found NL
+input:5:10: error: expected '(' or NL but found ')'
+3 errors
+file
+├── statement
+│   ├── 'let'
+│   ├── ID "a"
+│   ├── '='
+│   ├── expr
+│   │   ├── ID "f"
+│   │   ├── '('
+│   │   ├── expr
+│   │   │   └── ID "b"
+│   │   ├── ','
+│   │   ├── expr
+│   │   │   └── error
+│   │   │       └── ID "c"
+│   │   ├── error
+│   │   └── error
+│   └── NL "\n"
+├── statement
+│   ├── 'let'
+│   ├── ID "d"
+│   ├── '='
+│   ├── expr
+│   │   └── ID "e"
+│   └── NL "\n"
+├── statement
+│   ├── 'if'
+│   ├── expr
+│   │   └── ID "d"
+│   ├── NL "\n"
+│   ├── INDENT
+│   ├── statement
+│   │   ├── 'let'
+│   │   ├── ID "g"
+│   │   ├── '='
+│   │   ├── expr
+│   │   │   ├── ID "h"
+│   │   │   ├── '('
+│   │   │   └── error
+│   │   └── NL "\n"
+│   └── DEDENT
+└── statement
+    ├── 'let'
+    ├── ID "i"
+    ├── '='
+    ├── expr
+    │   └── error
+    │       └── ID "j"
+    └── error
+        ├── ')'
+        └── NL
+----- input
+let a = f(b,
+  c)
+let d = e
+----- output
+file
+├── statement
+│   ├── 'let'
+│   ├── ID "a"
+│   ├── '='
+│   ├── expr
+│   │   ├── ID "f"
+│   │   ├── '('
+│   │   ├── expr
+│   │   │   └── ID "b"
+│   │   ├── ','
+│   │   ├── expr
+│   │   │   └── ID "c"
+│   │   └── ')'
+│   └── NL "\n"
+└── statement
+    ├── 'let'
+    ├── ID "d"
+    ├── '='
+    ├── expr
+    │   └── ID "e"
+    └── NL
+
+===== restartsLine without indentation
+----- grammar
+grammar T;
+s : ID* EOF ;
+ID : [a-z]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export function restartsLine(kind: TTokenKind): Boolean
+    return false
+----- input
+a b
+----- output
+T.ldb:1:9: warning: 'restartsLine' in the hooks unit does nothing without an 'indentation' block
+s
+├── ID "a"
+└── ID "b"
+
+===== restart in the grammar
+----- grammar
+grammar T;
+tokens { INDENT, DEDENT }
+indentation {
+  newline  = NL;
+  indent   = INDENT;
+  dedent   = DEDENT;
+  restart  = 'let';
+}
+s : 'let' ID NL EOF ;
+ID : [a-z]+ ;
+NL : '\n' ;
+WS : ' '+ -> skip ;
+----- input
+let a
+----- output
+T.ldb:7:3: error: 'restart' is no setting of the grammar: write 'restartsLine(kind)' in the hooks unit instead
+1 error

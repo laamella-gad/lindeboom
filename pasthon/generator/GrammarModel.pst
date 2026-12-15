@@ -121,8 +121,6 @@ type
         export dedent: Setting
         export tabs: Setting
         export brackets: List[Bracket]
-        { The literals that start a line even after an open bracket. }
-        export restart: List[ModeToken]
 
     { A name or literal in a mode. }
     export ModeToken = record
@@ -153,6 +151,12 @@ type
         export rules: List[Rule]
         { The number of expressions. }
         export exprCount: Integer
+        { What the hooks unit declares besides the hooks (see `Hooks.withHooksUnit`): the
+          types of the parser's and the lexer's state, "" for none, and whether it has
+          `restartsLine`. }
+        export parserState: String := ""
+        export lexerState: String := ""
+        export restartsLine: Boolean := false
 
 { The place of something a grammar doesn't have. }
 export function noPos(): SourcePos

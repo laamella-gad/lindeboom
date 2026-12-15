@@ -15,7 +15,7 @@ const
 { ----------------------------------------------------------------------- the hooks unit }
 
 { The file with the hooks of `g`, whose own file is at `path`. }
-function hooksPath(g: Grammar, path: String): String
+export function hooksPath(g: Grammar, path: String): String
     let fileName := "{hooksUnit(g)}.pst"
     return if dirName(path) in ["", "."] then fileName else joinPath(dirName(path), fileName)
 

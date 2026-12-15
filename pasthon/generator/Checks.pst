@@ -10,7 +10,7 @@ uses (
 const
     { Each one doubles the start states of its mode. }
     MaxPredicates = 6
-    KnownOptions = ["tabWidth", "hooks", "state", "lexerState"]
+    KnownOptions = ["tabWidth", "hooks"]
 
 type
     Checker = record
@@ -69,12 +69,19 @@ procedure checkOptions(var c: Checker)
         if o.name in seen then
             error(var c.d, o.pos, message: "duplicate option '{o.name}'")
         add(var seen, o.name)
-        if not (o.name in KnownOptions) then
+        if o.name in ["state", "lexerState"] then
+            let maker := if o.name = "state" then "initialState" else "initialLexerState"
+            let instead := "the type that '{maker}()' in the hooks unit returns is the state"
+            error(
+                var c.d,
+                o.pos,
+                message: "option '{o.name}' is no setting of the grammar: {instead}",
+            )
+        else if not (o.name in KnownOptions) then
             warning(var c.d, o.pos, message: "unknown option '{o.name}'")
         else if o.name <> "tabWidth" then
             if not isLexerName(o.value) then
-                let what := if o.name = "hooks" then "unit" else "type in the hooks unit"
-                error(var c.d, o.pos, message: "option '{o.name}' must name a {what}")
+                error(var c.d, o.pos, message: "option '{o.name}' must name a unit")
         else
             let isNumber := o.value <> "" and all(iter(o.value), x => isDigit(x))
             if not isNumber or getOr(parseInteger(o.value), default: 0) = 0 then
@@ -478,6 +485,9 @@ export procedure checkGrammar(g: Grammar, var d: Diagnostics)
     checkEmpty(var c)
     checkUnused(var c)
     checkIndentation(var c)
+    if g.restartsLine and isNone(g.indentation) then
+        let message := "'restartsLine' in the hooks unit does nothing without an 'indentation' block"
+        warning(var c.d, g.pos, message: message)
     checkHookNames(var c)
     checkModes(var c)
     d := c.d

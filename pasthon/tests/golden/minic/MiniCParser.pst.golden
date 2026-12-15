@@ -119,7 +119,7 @@ const
         network: decodedNetwork(States, Decisions, Rules),
     )
 
-{ `file`, line 8. }
+{ `file`, line 6. }
 function ruleFile(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.File)
     enter(var p, 0, returnState: returnState)
@@ -134,7 +134,7 @@ function bodyFile(var p: State, var state: Scopes, var n: MiniCNode): Option[Mat
     try match(var p, var n, MiniCTokenKind.EOF)
     return Some(Matched)
 
-{ `item`, line 9. }
+{ `item`, line 7. }
 function ruleItem(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Item)
     enter(var p, 1, returnState: returnState)
@@ -151,7 +151,7 @@ function bodyItem(var p: State, var state: Scopes, var n: MiniCNode): Option[Mat
             attach(var n, son: ruleDeclaration(var p, var state, 9))
     return Some(Matched)
 
-{ `function`, line 10. }
+{ `function`, line 8. }
 function ruleFunction(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Function)
     enter(var p, 2, returnState: returnState)
@@ -163,7 +163,7 @@ function ruleFunction(var p: State, var state: Scopes, returnState: Integer): Mi
 function bodyFunction(var p: State, var state: Scopes, var n: MiniCNode): Option[Matched]
     attach(var n, son: ruleType(var p, var state, 12))
     try match(var p, var n, MiniCTokenKind.ID, MiniCLabel.Name)
-    { minic.ldb:10:28 needs `procedure openScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
+    { minic.ldb:8:28 needs `procedure openScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
     MiniCHooks.openScope(p, n, var state)
     try match(var p, var n, MiniCTokenKind.LParen)
     if peek(p) in Set3 then
@@ -175,11 +175,11 @@ function bodyFunction(var p: State, var state: Scopes, var n: MiniCNode): Option
         expect(var p, Set3)
     try match(var p, var n, MiniCTokenKind.RParen)
     attach(var n, son: ruleBlock(var p, var state, 22))
-    { minic.ldb:10:83 needs `procedure closeScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
+    { minic.ldb:8:83 needs `procedure closeScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
     MiniCHooks.closeScope(p, n, var state)
     return Some(Matched)
 
-{ `parameter`, line 11. }
+{ `parameter`, line 9. }
 function ruleParameter(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Parameter)
     enter(var p, 3, returnState: returnState)
@@ -191,11 +191,11 @@ function ruleParameter(var p: State, var state: Scopes, returnState: Integer): M
 function bodyParameter(var p: State, var state: Scopes, var n: MiniCNode): Option[Matched]
     attach(var n, son: ruleType(var p, var state, 25))
     attach(var n, son: ruleDeclarator(var p, var state, 26))
-    { minic.ldb:11:31 needs `procedure declareVariable(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
+    { minic.ldb:9:31 needs `procedure declareVariable(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
     MiniCHooks.declareVariable(p, n, var state)
     return Some(Matched)
 
-{ `declaration`, line 12. }
+{ `declaration`, line 10. }
 function ruleDeclaration(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := errorNode(p)
     enter(var p, 4, returnState: returnState)
@@ -211,7 +211,7 @@ function bodyDeclaration(var p: State, var state: Scopes, var n: MiniCNode): Opt
             try match(var p, var n, MiniCTokenKind.Typedef)
             attach(var n, son: ruleType(var p, var state, 32))
             attach(var n, son: ruleDeclarator(var p, var state, 33))
-            { minic.ldb:12:41 needs `procedure declareType(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
+            { minic.ldb:10:41 needs `procedure declareType(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
             MiniCHooks.declareType(p, n, var state)
             try match(var p, var n, MiniCTokenKind.Semi)
         Int, Char, Void, ID:
@@ -225,7 +225,7 @@ function bodyDeclaration(var p: State, var state: Scopes, var n: MiniCNode): Opt
         else: return fail(var p, Set1)
     return Some(Matched)
 
-{ `variable`, line 15. }
+{ `variable`, line 13. }
 function ruleVariable(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Variable)
     enter(var p, 5, returnState: returnState)
@@ -236,7 +236,7 @@ function ruleVariable(var p: State, var state: Scopes, returnState: Integer): Mi
 
 function bodyVariable(var p: State, var state: Scopes, var n: MiniCNode): Option[Matched]
     attach(var n, son: ruleDeclarator(var p, var state, 44))
-    { minic.ldb:11:31 needs `procedure declareVariable(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
+    { minic.ldb:9:31 needs `procedure declareVariable(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
     MiniCHooks.declareVariable(p, n, var state)
     if peek(p) in Set7 then
         try match(var p, var n, MiniCTokenKind.Eq)
@@ -245,7 +245,7 @@ function bodyVariable(var p: State, var state: Scopes, var n: MiniCNode): Option
         expect(var p, Set7)
     return Some(Matched)
 
-{ `declarator`, line 16. }
+{ `declarator`, line 14. }
 function ruleDeclarator(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Declarator)
     enter(var p, 6, returnState: returnState)
@@ -267,7 +267,7 @@ function bodyDeclarator(var p: State, var state: Scopes, var n: MiniCNode): Opti
         try match(var p, var n, MiniCTokenKind.RBracket)
     return Some(Matched)
 
-{ `type`, line 17. }
+{ `type`, line 15. }
 function ruleType(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Type)
     enter(var p, 7, returnState: returnState)
@@ -290,7 +290,7 @@ function bodyType(var p: State, var state: Scopes, var n: MiniCNode): Option[Mat
         else: return fail(var p, Set3)
     return Some(Matched)
 
-{ `block`, line 19. }
+{ `block`, line 17. }
 function ruleBlock(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Block)
     enter(var p, 8, returnState: returnState)
@@ -301,16 +301,16 @@ function ruleBlock(var p: State, var state: Scopes, returnState: Integer): MiniC
 
 function bodyBlock(var p: State, var state: Scopes, var n: MiniCNode): Option[Matched]
     try match(var p, var n, MiniCTokenKind.LBrace)
-    { minic.ldb:10:28 needs `procedure openScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
+    { minic.ldb:8:28 needs `procedure openScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
     MiniCHooks.openScope(p, n, var state)
     while more(var p, var n, Set13, Set14) do
         attach(var n, son: ruleStatement(var p, var state, 71))
     try match(var p, var n, MiniCTokenKind.RBrace)
-    { minic.ldb:10:83 needs `procedure closeScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
+    { minic.ldb:8:83 needs `procedure closeScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
     MiniCHooks.closeScope(p, n, var state)
     return Some(Matched)
 
-{ `statement`, line 20. }
+{ `statement`, line 18. }
 function ruleStatement(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := errorNode(p)
     enter(var p, 9, returnState: returnState)
@@ -366,7 +366,7 @@ function bodyStatement(var p: State, var state: Scopes, var n: MiniCNode): Optio
             try match(var p, var n, MiniCTokenKind.Semi)
     return Some(Matched)
 
-{ `expr`, line 28. }
+{ `expr`, line 26. }
 function ruleExpr(var p: State, var state: Scopes, returnState, level: Integer): MiniCNode
     var n := errorNode(p)
     enter(var p, 10, returnState: returnState, precedence: level)
@@ -763,8 +763,8 @@ function failing(p: State, state: Scopes, asked: List[Integer]): KindSet
 function holds(p: State, state: Scopes, predicate: Integer): Boolean
     case predicate of
         0:
-            { minic.ldb:17:41 needs `function isTypeName(view: MiniCView, state: Scopes): Boolean` in `MiniCHooks`. }
+            { minic.ldb:15:41 needs `function isTypeName(view: MiniCView, state: Scopes): Boolean` in `MiniCHooks`. }
             return MiniCHooks.isTypeName(p, state)
         else:
-            { minic.ldb:31:15 needs `function isCast(view: MiniCView, state: Scopes): Boolean` in `MiniCHooks`. }
+            { minic.ldb:29:15 needs `function isCast(view: MiniCView, state: Scopes): Boolean` in `MiniCHooks`. }
             return MiniCHooks.isCast(p, state)

@@ -817,7 +817,7 @@ function rulesEndingIn(a: GrammarAnalysis, lineEnds: KindSet): KindSet
 { The layout tokens, if the grammar wants the parser to recover by lines. }
 export function lineTokens(a: GrammarAnalysis): Option[LineTokens]
     if a.g.indentation is Some(block) then
-        if length(block.restart) > 0 then
+        if a.g.restartsLine then
             let newline := a.v.byName[block.newline.value]
             let dedent := a.v.byName[block.dedent.value]
             return Some(LineTokens(

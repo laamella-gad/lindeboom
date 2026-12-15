@@ -34,12 +34,6 @@ function indentationOf(
         if b.open in v.byLiteral and b.close in v.byLiteral then
             add(var settings.opens, v.byLiteral[b.open])
             add(var settings.closes, v.byLiteral[b.close])
-    for t in block.restart do
-        if get(v.byLiteral, t.name) is Some(kind) then
-            add(var settings.restarts, kind)
-        else
-            let message := "literal {quotedLiteral(t.name)} is not used in any parser rule"
-            error(var d, t.pos, message: message)
     return settings
 
 function quotedName(t: TokenInfo): String
