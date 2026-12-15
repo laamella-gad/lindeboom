@@ -5,9 +5,8 @@ unit ParsingTests
 
 uses (
     Analysis from "../generator", Checks from "../generator", GrammarModel from "../generator",
-    Interpreter from "../generator", LexerBuilder from "../generator",
-    LindeboomDiagnostics from "../runtime", LindeboomLexer from "../runtime",
-    LindeboomParser from "../runtime", LindeboomPrediction from "../runtime",
+    Interpreter from "../generator", LexerBuilder from "../generator", LindeboomDiagnostics from "../runtime",
+    LindeboomLexer from "../runtime", LindeboomParser from "../runtime", LindeboomPrediction from "../runtime",
     Reader from "../generator", Strings, Vocabulary from "../generator"
 )
 

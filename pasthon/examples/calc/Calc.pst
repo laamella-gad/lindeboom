@@ -4,8 +4,8 @@ program Calc
   `-2.0`. The parser is generated from `examples/calc/calc.ldb`. }
 
 uses (
-    CalcParser, CalcTree, Env, IO, LindeboomDiagnostics from "../../runtime",
-    LindeboomParser from "../../runtime", Strings
+    CalcParser, CalcTree, Env, IO, LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime",
+    Strings
 )
 
 function applied(op: CalcTokenKind, a, b: Real): Real

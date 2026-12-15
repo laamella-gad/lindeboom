@@ -3,8 +3,8 @@ unit LexerBuilder
 { Makes the tables of a grammar's lexer. }
 
 uses (
-    Dfa, GrammarModel, LindeboomDiagnostics from "../runtime", LindeboomLexer from "../runtime",
-    Nfa, Strings, Vocabulary
+    Dfa, GrammarModel, LindeboomDiagnostics from "../runtime", LindeboomLexer from "../runtime", Nfa, Strings,
+    Vocabulary
 )
 
 { The settings of the indentation filter. }

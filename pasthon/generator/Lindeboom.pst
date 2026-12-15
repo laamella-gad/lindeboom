@@ -3,9 +3,9 @@ program Lindeboom
 { The command line tool. }
 
 uses (
-    Analysis, Checks, Env, Files, Generator, GrammarModel, HookedParse, Hooks, Interpreter, IO,
-    LexerBuilder, LindeboomDiagnostics from "../runtime", LindeboomLexer from "../runtime",
-    LindeboomParser from "../runtime", OutputFiles, Paths, Processes, Reader, Strings, Vocabulary
+    Analysis, Checks, Env, Files, Generator, GrammarModel, HookedParse, Hooks, Interpreter, IO, LexerBuilder,
+    LindeboomDiagnostics from "../runtime", LindeboomLexer from "../runtime", LindeboomParser from "../runtime",
+    OutputFiles, Paths, Processes, Reader, Strings, Vocabulary
 )
 
 const

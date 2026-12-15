@@ -15,9 +15,8 @@ unit Analysis
   expression are lists by its `id`. }
 
 uses (
-    GrammarModel, Hooks, Identifiers, LindeboomDiagnostics from "../runtime",
-    LindeboomParser from "../runtime", LindeboomPrediction from "../runtime",
-    LindeboomSets from "../runtime", Vocabulary
+    GrammarModel, Hooks, Identifiers, LindeboomDiagnostics from "../runtime", LindeboomParser from "../runtime",
+    LindeboomPrediction from "../runtime", LindeboomSets from "../runtime", Vocabulary
 )
 
 type
@@ -718,7 +717,9 @@ procedure nameParts(var a: GrammarAnalysis, var d: Diagnostics)
     for _, kindCounts in counts do
         for label, n in kindCounts do
             let i := a.labelNumbers[label]
-            let use := (if n.most > 1 then LabelUse.Several else if n.least = 0 then LabelUse.Sometimes else LabelUse.Always)
+            let use := (
+                if n.most > 1 then LabelUse.Several else if n.least = 0 then LabelUse.Sometimes else LabelUse.Always
+            )
             a.labelUses[i] := max(a.labelUses[i], use)
 
 { ----------------------------------------------------------------------- everything }

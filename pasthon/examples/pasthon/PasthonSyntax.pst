@@ -5,17 +5,15 @@ unit PasthonSyntax
 
 uses (
     LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime",
-    LindeboomPrediction from "../../runtime", PasthonHooks, PasthonMessages, PasthonParser,
-    PasthonTree, Strings
+    LindeboomPrediction from "../../runtime", PasthonHooks, PasthonMessages, PasthonParser, PasthonTree, Strings
 )
 
 const
     IndentWidth = 4
     StatementKinds = [
-        PasthonNodeKind.VarDecl, PasthonNodeKind.If, PasthonNodeKind.While, PasthonNodeKind.Repeat,
-        PasthonNodeKind.For, PasthonNodeKind.Case, PasthonNodeKind.Defer, PasthonNodeKind.Simple,
-        PasthonNodeKind.Return, PasthonNodeKind.Assert, PasthonNodeKind.Discard,
-        PasthonNodeKind.Expression,
+        PasthonNodeKind.VarDecl, PasthonNodeKind.If, PasthonNodeKind.While, PasthonNodeKind.Repeat, PasthonNodeKind.For,
+        PasthonNodeKind.Case, PasthonNodeKind.Defer, PasthonNodeKind.Simple, PasthonNodeKind.Return,
+        PasthonNodeKind.Assert, PasthonNodeKind.Discard, PasthonNodeKind.Expression,
     ]
 
 type
@@ -93,10 +91,7 @@ procedure checkMarker(var d: Diagnostics, marker: PasthonNode, var before: Closa
     else if before.keyword = "" then
         let problem := "does not directly follow a block it can close"
         error(var d, at, message: "E0010 end marker '{shown}' {problem}")
-    else if what[1] <> before.keyword or (
-        length(what) > 2
-        and what[length(what) - 1] <> before.name
-    ) then
+    else if what[1] <> before.keyword or (length(what) > 2 and what[length(what) - 1] <> before.name) then
         let hasName := before.name <> "" and length(what) > 2
         let expected := if hasName then "{before.keyword} {before.name}" else before.keyword
         let block := if before.name <> "" then "{before.keyword} '{before.name}'" else "'{before.keyword}' block"
@@ -373,8 +368,8 @@ function unicodeEscapeError(chars: List[Char], at: Integer): String
 
 const
     LexicalCodes = [
-        "E0001", "E0002", "E0003", "E0004", "E0005", "E0006", "E0007", "E0008", "E0009", "E0011",
-        "E0012", "E0030", "E0814",
+        "E0001", "E0002", "E0003", "E0004", "E0005", "E0006", "E0007", "E0008", "E0009", "E0011", "E0012", "E0030",
+        "E0814",
     ]
 
 { `d` without the errors of the parser on a line with an error in its tokens, as the

@@ -159,8 +159,8 @@ export function noElse(view: PasthonView, state: FileKind): Boolean
 { `not` right after an operator takes only the next operand: `x = not y`. }
 export function isOperand(view: PasthonView, state: FileKind): Boolean
     return look(view, 0) in [
-        PasthonTokenKind.Eq, PasthonTokenKind.LtGt, PasthonTokenKind.Lt, PasthonTokenKind.LtEq,
-        PasthonTokenKind.Gt, PasthonTokenKind.GtEq, PasthonTokenKind.In, PasthonTokenKind.Plus,
-        PasthonTokenKind.Minus, PasthonTokenKind.Star, PasthonTokenKind.Slash, PasthonTokenKind.Div,
-        PasthonTokenKind.Mod, PasthonTokenKind.Shl, PasthonTokenKind.Shr, PasthonTokenKind.Try,
+        PasthonTokenKind.Eq, PasthonTokenKind.LtGt, PasthonTokenKind.Lt, PasthonTokenKind.LtEq, PasthonTokenKind.Gt,
+        PasthonTokenKind.GtEq, PasthonTokenKind.In, PasthonTokenKind.Plus, PasthonTokenKind.Minus,
+        PasthonTokenKind.Star, PasthonTokenKind.Slash, PasthonTokenKind.Div, PasthonTokenKind.Mod, PasthonTokenKind.Shl,
+        PasthonTokenKind.Shr, PasthonTokenKind.Try,
     ]

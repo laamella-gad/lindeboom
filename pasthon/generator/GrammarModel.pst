@@ -61,8 +61,8 @@ type
         export name: String
 
     export ExprBody = (
-        Sequence | Choice | Optional | Loop | Negation | RuleRef | TokenRef | Literal | CharSet
-        | Wildcard | Predicate | Action
+        Sequence | Choice | Optional | Loop | Negation | RuleRef | TokenRef | Literal | CharSet | Wildcard | Predicate
+        | Action
     )
 
     export Expr = record

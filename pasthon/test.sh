@@ -88,7 +88,7 @@ status "--version" 0 "$lindeboom" --version
 
 # a parser with its own copy of the runtime
 status "gen --standalone" 0 "$lindeboom" gen --standalone -o "$tmp/alone" $calc
-sed 's|"../../runtime"|"lindeboomRuntime"|' pasthon/examples/calc/Calc.pst >"$tmp/alone/Calc.pst"
+sed 's|"../../runtime"|"lindeboomRuntime"|g' pasthon/examples/calc/Calc.pst >"$tmp/alone/Calc.pst"
 status "the standalone parser" 0 "$PST" run "$tmp/alone/Calc.pst" -- '2 * -3 / 4'
 has "-1.5"
 

@@ -5,9 +5,8 @@ unit HookedParse
   prints what the interpreter would, and keeps that program in the user's cache. }
 
 uses (
-    Analysis, Encoding, Env, Files, Generator, GrammarModel, Hashes, Hooks,
-    LindeboomDiagnostics from "../runtime", LindeboomLexer from "../runtime", OutputFiles, Paths,
-    Processes, Strings
+    Analysis, Encoding, Env, Files, Generator, GrammarModel, Hashes, Hooks, LindeboomDiagnostics from "../runtime",
+    LindeboomLexer from "../runtime", OutputFiles, Paths, Processes, Strings
 )
 
 const

@@ -8,8 +8,7 @@ unit Reader
   report every problem they find. }
 
 uses (
-    GrammarModel, LdbParser, LdbTree, LindeboomDiagnostics from "../runtime",
-    LindeboomParser from "../runtime", Strings
+    GrammarModel, LdbParser, LdbTree, LindeboomDiagnostics from "../runtime", LindeboomParser from "../runtime", Strings
 )
 
 const

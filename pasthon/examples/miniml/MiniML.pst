@@ -15,8 +15,8 @@ program MiniML
   `examples/miniml/miniml.ldb`; expressions are checked and evaluated on its tree. }
 
 uses (
-    Env, Files, IO, LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime",
-    MiniMLParser, MiniMLTree, Strings, Terminal
+    Env, Files, IO, LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime", MiniMLParser,
+    MiniMLTree, Strings, Terminal
 )
 
 type

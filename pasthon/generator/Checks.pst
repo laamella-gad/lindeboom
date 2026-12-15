@@ -3,8 +3,8 @@ unit Checks
 { Checks on a grammar that could be read. }
 
 uses (
-    GrammarModel, Hooks, LindeboomDiagnostics from "../runtime", LindeboomSets from "../runtime",
-    Modes, Strings, Vocabulary
+    GrammarModel, Hooks, LindeboomDiagnostics from "../runtime", LindeboomSets from "../runtime", Modes, Strings,
+    Vocabulary
 )
 
 const

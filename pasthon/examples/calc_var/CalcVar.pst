@@ -12,8 +12,8 @@ program CalcVar
   The parser is generated from `examples/calc_var/calc_var.ldb`. }
 
 uses (
-    CalcVarParser, CalcVarTree, IO, LindeboomDiagnostics from "../../runtime",
-    LindeboomParser from "../../runtime", Strings, Terminal
+    CalcVarParser, CalcVarTree, IO, LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime",
+    Strings, Terminal
 )
 
 type

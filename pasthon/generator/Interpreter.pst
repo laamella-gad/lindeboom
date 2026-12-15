@@ -4,9 +4,8 @@ unit Interpreter
   decisions and builds the same tree as the generated parser. }
 
 uses (
-    Analysis, GrammarModel, LindeboomDiagnostics from "../runtime",
-    LindeboomLexer from "../runtime", LindeboomParser from "../runtime",
-    LindeboomPrediction from "../runtime", LindeboomSets from "../runtime"
+    Analysis, GrammarModel, LindeboomDiagnostics from "../runtime", LindeboomLexer from "../runtime",
+    LindeboomParser from "../runtime", LindeboomPrediction from "../runtime", LindeboomSets from "../runtime"
 )
 
 type

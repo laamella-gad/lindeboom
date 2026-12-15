@@ -9,8 +9,8 @@ unit Generator
   together. }
 
 uses (
-    Analysis, GrammarModel, Hooks, Identifiers, LindeboomLexer from "../runtime",
-    LindeboomPrediction from "../runtime", LindeboomSets from "../runtime", Strings, Vocabulary
+    Analysis, GrammarModel, Hooks, Identifiers, LindeboomLexer from "../runtime", LindeboomPrediction from "../runtime",
+    LindeboomSets from "../runtime", Strings, Vocabulary
 )
 
 type
@@ -163,7 +163,9 @@ export function hookHeadings(g: Grammar): List[Pair[Hook, String]]
                 let heading := hookHeading(hook, isPredicate, view: view, state: state)
                 add(var result, Pair(first: hook, second: heading))
     for o in g.options do
-        let maker := (if o.name = "state" then "initialState" else if o.name = "lexerState" then "initialLexerState" else "")
+        let maker := (
+            if o.name = "state" then "initialState" else if o.name = "lexerState" then "initialLexerState" else ""
+        )
         if maker <> "" then
             let hook := Hook(name: maker, pos: o.pos)
             add(var result, Pair(first: hook, second: "function {maker}(): {o.value}"))
@@ -214,11 +216,10 @@ procedure addHookedLexer(
     if length(hooks.predicates) > 0 then
         let parameters := if hasState then "lexer: Lexer, state: {stateType}" else "lexer: Lexer"
         for text in [
-            "", "\{ The predicates of the mode that don't hold, as bits. }",
-            "function failing({parameters}): Integer", "    var bits := 0",
-            "    let asked := predicates(lexer)", "    for i := 0 to length(asked) - 1 do",
-            "        if not holds({given}, asked[i]) then", "            bits := bits or (1 shl i)",
-            "    return bits", "", "function holds({parameters}, predicate: Integer): Boolean",
+            "", "\{ The predicates of the mode that don't hold, as bits. }", "function failing({parameters}): Integer",
+            "    var bits := 0", "    let asked := predicates(lexer)", "    for i := 0 to length(asked) - 1 do",
+            "        if not holds({given}, asked[i]) then", "            bits := bits or (1 shl i)", "    return bits",
+            "", "function holds({parameters}, predicate: Integer): Boolean",
         ] do
             line(var lines, 0, text: text)
         addPredicates(var lines, g, hooks, grammarFile, given: given)

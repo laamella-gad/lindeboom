@@ -2,10 +2,7 @@ unit PasthonMessages
 
 { Syntax errors with the compiler's codes and, where the grammar knows as much, its words. }
 
-uses (
-    LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime", PasthonTree,
-    Strings
-)
+uses LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime", PasthonTree, Strings
 
 type
     { An open bracket, or one that nothing opened. }

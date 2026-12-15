@@ -7,12 +7,11 @@ program Cases
     Cases cases.txt --gen PST DIR   parsers generated in DIR and compiled by PST }
 
 uses (
-    Analysis from "../generator", CaseFile, Checks from "../generator", Env, Files,
-    Generator from "../generator", GrammarModel from "../generator",
-    Interpreter from "../generator", IO, LexerBuilder from "../generator",
-    LindeboomDiagnostics from "../runtime", LindeboomLexer from "../runtime",
-    LindeboomParser from "../runtime", LindeboomPrediction from "../runtime", Processes,
-    Reader from "../generator", Strings, Vocabulary from "../generator"
+    Analysis from "../generator", CaseFile, Checks from "../generator", Env, Files, Generator from "../generator",
+    GrammarModel from "../generator", Interpreter from "../generator", IO, LexerBuilder from "../generator",
+    LindeboomDiagnostics from "../runtime", LindeboomLexer from "../runtime", LindeboomParser from "../runtime",
+    LindeboomPrediction from "../runtime", Processes, Reader from "../generator", Strings,
+    Vocabulary from "../generator"
 )
 
 type
@@ -55,7 +54,10 @@ function interpreted(l: Loaded, c: TestCase, full: Boolean): String
     var d := diagnostics("input")
     let tokens := tokenize(l.tables, c.source, var d)
     if c.kind = CaseKind.TokensCase then
-        let texts := (for t in tokens do "{t.line}:{t.column} {l.a.v.tokens[t.kind].name} {t.start} {t.stop} {t.hidden}\n")
+        let texts := (
+            for t in tokens
+            do "{t.line}:{t.column} {l.a.v.tokens[t.kind].name} {t.start} {t.stop} {t.hidden}\n"
+        )
         return "{join(texts)}{reportOf(d)}"
     let cache := predictionCache(fullContextOnly: full)
     let r := interpret(l.a, tokens, c.source, l.a.ruleNumbers[c.rule], d, cache)
