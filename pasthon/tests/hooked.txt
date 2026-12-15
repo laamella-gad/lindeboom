@@ -1448,3 +1448,20 @@ let a
 ----- output
 T.ldb:7:3: error: 'restart' is no setting of the grammar: write 'restartsLine(kind)' in the hooks unit instead
 1 error
+
+===== catch-all before other lexer rules
+----- grammar
+grammar T;
+s : (ID | OTHER)* EOF ;
+OTHER : . ;
+ID : [a-z]+ ;
+WS : [ \n]+ -> skip ;
+----- input
+ab c
+----- output
+T.ldb:4:1: warning: lexer rule 'ID' never produces a one-character token: 'OTHER' takes any character first; write 'OTHER' after it
+T.ldb:5:1: warning: lexer rule 'WS' never produces a one-character token: 'OTHER' takes any character first; write 'OTHER' after it
+s
+├── ID "ab"
+├── OTHER " "
+└── OTHER "c"

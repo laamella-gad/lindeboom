@@ -28,6 +28,9 @@ type
         export matched: Set[Integer]
         { For a group that lost somewhere, one that won there. }
         export shadowedBy: Map[Integer, Integer]
+        { For a group that matches a single ASCII character somewhere but loses every one to
+          a group that matches them all, that group. }
+        export caughtBy: Map[Integer, Integer]
 
     { Finds the threads reachable without input. }
     Walker = record
@@ -121,6 +124,7 @@ function subsets(nfa: LexerNfa): LexerDfa
         modes: nfa.modes,
         matched: [],
         shadowedBy: [:],
+        caughtBy: [:],
     )
     var w := walker(nfa)
     var numbers: Map[List[Thread], Integer] := [:]
@@ -157,7 +161,44 @@ function subsets(nfa: LexerNfa): LexerDfa
                 targets[seeds[c]] := target
             add(var dfa.next, target)
         inc(var i)
+    dfa.caughtBy := caughtBy(nfa, dfa, states)
     return dfa
+
+{ The groups that accept in `threads`, the highest priority first. }
+function groupsIn(nfa: LexerNfa, threads: List[Thread]): List[Integer]
+    var groups: List[Integer] := []
+    for t in threads do
+        let accept := nfa.states[t div 2].accept
+        if accept >= 0 then
+            add(var groups, nfa.accepts[accept].group)
+    return groups
+
+{ For `caughtBy`: per start state, the states after one ASCII character, where a catch-all
+  such as `.` accepts in each of them. A group that loses only to a catch-all there has
+  one before it. }
+function caughtBy(nfa: LexerNfa, dfa: LexerDfa, states: List[List[Thread]]): Map[Integer, Integer]
+    var lostTo: Map[Integer, Integer] := [:]
+    var kept: Set[Integer] := []
+    let lastClass := dfa.classes[127]
+    for m in dfa.modes do
+        for start in m.starts do
+            let after := for c := 0 to lastClass do dfa.next[start * dfa.classCount + c]
+            let groupsAfter := for t in after do if t >= 0 then groupsIn(nfa, states[t]) else []
+            for groups in groupsAfter do
+                if length(groups) > 0 then
+                    let winner := groups[0]
+                    let isCatchAll := all(iter(groupsAfter), gs => winner in gs)
+                    add(var kept, winner)
+                    for i := 1 to length(groups) - 1 do
+                        if isCatchAll then
+                            lostTo[groups[i]] := winner
+                        else
+                            add(var kept, groups[i])
+    var result: Map[Integer, Integer] := [:]
+    for g, catchAll in lostTo do
+        if not (g in kept) then
+            result[g] := catchAll
+    return result
 
 { Removes the transitions to states from which nothing can be accepted. }
 procedure dropDeadEnds(var dfa: LexerDfa)

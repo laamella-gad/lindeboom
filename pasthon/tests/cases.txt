@@ -29763,3 +29763,77 @@ tree prog "a = 1 $; print 2 &;"
 >     ├── num
 >     │   └── INT "2"
 >     └── ';'
+
+grammar
+| grammar T;
+| s : 'p' e ID? | 'q' e ;
+| e : ID # short | ID ID # long ;
+| ID : [a-z]+ ;
+| WS : [ \\n]+ -> skip ;
+|
+
+tree s "p a b"
+> s
+> ├── 'p'
+> ├── short
+> │   └── ID "a"
+> └── ID "b"
+
+tree s "q a b"
+> s
+> ├── 'q'
+> └── long
+>     ├── ID "a"
+>     └── ID "b"
+
+grammar
+| grammar T;
+| s : item* ID? EOF ;
+| item : ID ;
+| ID : [a-z]+ ;
+| WS : [ \\n]+ -> skip ;
+|
+
+tree s "a b"
+> s
+> ├── item
+> │   └── ID "a"
+> └── item
+>     └── ID "b"
+
+grammar
+| grammar Calls;
+| file : (call | water)* EOF ;
+| call : 'CALL' name=STRING ('USING' ID+)? '.' ;
+| water : ~'CALL' | 'CALL' ;
+| STRING : '\\'' ~'\\''* '\\'' ;
+| ID : [A-Z][A-Z0-9-]* ;
+| WS : [ \\t\\r\\n]+ -> skip ;
+| OTHER : . ;
+|
+
+tree file "CALL 'P1' USING A B.\nDISPLAY 'CALL'.\nCALL WS-NAME.\nCALL 'P2'"
+> file
+> ├── call
+> │   ├── 'CALL'
+> │   ├── name: STRING "\\'P1\\'"
+> │   ├── 'USING'
+> │   ├── ID "A"
+> │   ├── ID "B"
+> │   └── '.'
+> ├── water
+> │   └── ID "DISPLAY"
+> ├── water
+> │   └── STRING "\\'CALL\\'"
+> ├── water
+> │   └── '.'
+> ├── water
+> │   └── 'CALL'
+> ├── water
+> │   └── ID "WS-NAME"
+> ├── water
+> │   └── '.'
+> ├── water
+> │   └── 'CALL'
+> └── water
+>     └── STRING "\\'P2\\'"

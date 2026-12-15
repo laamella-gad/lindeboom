@@ -96,7 +96,7 @@ has "-1.5"
 for program in calc/Calc calc_var/CalcVar json/Pretty miniml/MiniML; do
     "$PST" build pasthon/examples/$program.pst -o "$tmp/$(basename $program)"
 done
-for grammar in lua/Lua minipy/MiniPy minic/MiniC minijs/MiniJs minisql/MiniSql; do
+for grammar in lua/Lua minipy/MiniPy minic/MiniC minijs/MiniJs minisql/MiniSql template/Template calls/Calls; do
     "$PST" check pasthon/examples/${grammar}Parser.pst
 done
 for case in pasthon/tests/examples/*.in; do

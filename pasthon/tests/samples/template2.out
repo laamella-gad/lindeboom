@@ -1,0 +1,27 @@
+pasthon/tests/samples/template2.in:3:1: error: expected '?>' or ID but found end of input
+1 error
+page
+├── TEXT "<p>total: "
+├── code
+│   ├── '<?'
+│   ├── stmt
+│   │   ├── ID "t"
+│   │   ├── '='
+│   │   ├── expr
+│   │   │   ├── expr
+│   │   │   │   └── ID "a"
+│   │   │   ├── '+'
+│   │   │   └── expr
+│   │   │       └── INT "1"
+│   │   └── ';'
+│   └── '?>'
+├── TEXT "</p>\n"
+└── code
+    ├── '<?'
+    ├── stmt
+    │   ├── ID "x"
+    │   ├── '='
+    │   ├── expr
+    │   │   └── INT "1"
+    │   └── ';'
+    └── error

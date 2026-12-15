@@ -14,6 +14,7 @@ the grammar's own that the lexer and the parser call. The work is described in
 - [The command-line tool](#the-command-line-tool)
 - [The generated code](#the-generated-code)
 - [Lexer modes](#lexer-modes)
+- [Island grammars](#island-grammars)
 - [Hooks](#hooks)
 - [Indentation: restarting lines](#indentation-restarting-lines)
 - [Differences from the Nim version](#differences-from-the-nim-version)
@@ -142,6 +143,61 @@ that takes the rules of `DEFAULT` can name one of them in an `on` and keep it.
 `examples/minijs` has template literals, and `examples/pasthon` strings with
 placeholders, text blocks and comments that nest.
 
+## Island grammars
+
+An island grammar describes only the parts of a text it is about, the islands, and lets
+the rest through as water: code in a template, SQL in `EXEC SQL` blocks, or the `CALL`s
+of a COBOL program whose other statements nobody wants to describe. There are two kinds.
+
+**Islands between delimiters** are a lexer mode. The water is one token of the default
+mode, and the opening delimiter pushes the mode of the island
+(`examples/template`):
+
+```antlr
+modes {
+  DEFAULT : rules TEXT; on '<?' -> push Code;
+  Code    : rules ID INT WS '=' '+' ';'; on '?>' -> pop;
+}
+page : (TEXT | code)* EOF ;
+code : '<?' stmt* '?>' ;
+TEXT : (~'<' | '<' ~'?')+ ;
+```
+
+In `x=1; <? a = 1 + b; ?> a = b ;` only the code between `<?` and `?>` is parsed: the
+`a = b ;` after it is `TEXT`. An island that the input cuts off is a syntax error.
+
+**Islands without delimiters** need the grammar to take any token as water, and to
+prefer an island where one fits (`examples/calls`):
+
+```antlr
+file   : (call | water)* EOF ;
+call   : 'CALL' name=STRING ('USING' ID+)? '.' ;
+water  : ~'CALL' | 'CALL' ;
+WS     : [ \t\r\n]+ -> skip ;
+OTHER  : . ;
+```
+
+- Every character must make a token, or the lexer reports it: the last lexer rule
+  `OTHER : .` takes what no other rule does.
+- `water` takes one token of any kind. `~'CALL'` takes all but `CALL`, and the second
+  alternative takes a `CALL` that doesn't start a call.
+- Where more than one alternative fits the rest of the input, the parser takes the first
+  one, so `call` must come before `water`. Then `CALL 'PROG1' USING A B.` is a
+  `call`, while `DISPLAY 'CALL'.`, `CALL WS-NAME.` and a `CALL 'PROG2'` that the
+  input cuts off are water, without errors. A loop that could either take another
+  round or stop takes another round.
+
+The parser takes the first alternative that fits everywhere: in the generated parser and
+in the interpreter, and when the prediction needs the call context as well. The
+recorded cases check this.
+
+A catch-all such as `OTHER : .` must be the last lexer rule. Where two rules match
+input of the same length, the first one wins, so a catch-all written before `WS` makes
+every single space or newline an `OTHER`. Lindeboom warns about that: "lexer rule 'WS'
+never produces a one-character token: 'OTHER' takes any character first".
+
+Water is one node per token. A stretch of water as one node isn't possible yet.
+
 ## Hooks
 
 A hook is a routine that the grammar names and the generated code calls. They are in
@@ -245,6 +301,8 @@ version's, as the recorded cases check. Where they differ:
   byte offsets are those of the input.
 - `reworded` stands for the `formatter` argument.
 - The modes, hooks, `restartsLine` and `hidden` above are new.
+- A lexer rule that loses every one-character input to an earlier catch-all such as
+  `.` gets a warning.
 
 ## Pasthon's own grammar
 

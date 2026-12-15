@@ -1,0 +1,7 @@
+       PROCEDURE DIVISION.
+           MOVE 1 TO COUNTER.
+           CALL 'PROG1' USING A B.
+           DISPLAY 'CALL'.
+           CALL WS-NAME.
+           CALL 'PROG2'.
+           STOP RUN.

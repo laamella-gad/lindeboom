@@ -1,0 +1,18 @@
+// An island grammar with delimiters: text with code between '<?' and '?>', as PHP in
+// HTML. The text is a token of the default mode; '<?' pushes the mode of the code.
+grammar Template;
+
+modes {
+  DEFAULT : rules TEXT; on '<?' -> push Code;
+  Code    : rules ID INT WS '=' '+' ';'; on '?>' -> pop;
+}
+
+page : (TEXT | code)* EOF ;
+code : '<?' stmt* '?>' ;
+stmt : ID '=' expr ';' ;
+expr : expr '+' expr | ID | INT ;
+
+TEXT : (~'<' | '<' ~'?')+ ;
+ID   : [a-z]+ ;
+INT  : [0-9]+ ;
+WS   : [ \t\r\n]+ -> skip ;

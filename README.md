@@ -362,7 +362,14 @@ selected alternative once. Lookahead worked out without the call context is
 cached and reused; lookahead that needs the context is worked out again each
 time, so the cache does not grow with the input. This is the ALL(\*) algorithm from [Parr, Harwell, and Fisher,
 "Adaptive LL(\*) Parsing: The Power of Dynamic Analysis" (OOPSLA 2014)](https://www.antlr.org/papers/allstar-techreport.pdf), that also powers ANTLR 4.
-Ambiguous input is resolved in favor of the earliest alternative.
+Ambiguous input is resolved in favor of the earliest alternative: where more
+than one alternative fits the rest of the input, the first one is taken, with or
+without the call context, and a loop that could stop takes another round. This
+makes island grammars possible, which describe only part of a text. A rule
+such as `water : ~'CALL' | 'CALL' ;` takes any token, and a catch-all lexer rule
+`OTHER : . ;`, written last, makes every character a token. Then
+`file : (call | water)* EOF ;` finds each `call` and lets the rest through as
+water.
 Expression rules continue to use precedence climbing.
 
 As in ANTLR, a prediction first looks only at the rules it can see from the

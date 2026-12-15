@@ -1,0 +1,15 @@
+// An island grammar without delimiters: the CALL statements of a COBOL program, and
+// everything else as water. Every character is a token, at worst an OTHER, and `water`
+// takes any one token. Where a `call` fits, it is taken, because it is the first
+// alternative.
+grammar Calls;
+
+file  : (call | water)* EOF ;
+call  : 'CALL' name=STRING ('USING' ID+)? '.' ;
+water : ~'CALL' | 'CALL' ;
+
+STRING : '\'' ~'\''* '\'' ;
+ID     : [A-Z][A-Z0-9-]* ;
+WS     : [ \t\r\n]+ -> skip ;
+// last: as the first lexer rule it would win every one-character input, such as a newline
+OTHER  : . ;

@@ -60,6 +60,11 @@ export function lexerTables(g: Grammar, v: TokenVocabulary, var d: Diagnostics):
                 let by := quotedName(v.tokens[winner])
                 message := "{message}: its input is always matched by {by}, which takes priority"
             warning(var d, t.pos, message: message)
+        else if t.source = TokenSource.LexerRule and get(dfa.caughtBy, kind) is Some(catchAll) then
+            let by := quotedName(v.tokens[catchAll])
+            let name := quotedName(t)
+            let message := "lexer rule {name} never produces a one-character token: {by} takes any character first"
+            warning(var d, t.pos, message: "{message}; write {by} after it")
     let hasChanges := any(iter(nfa.accepts), a => a.change > 0)
     let hasHooks := any(iter(nfa.accepts), a => a.hook >= 0)
     return LexerTables(

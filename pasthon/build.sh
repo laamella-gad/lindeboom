@@ -11,7 +11,7 @@ bin/lindeboom-pst gen pasthon/generator/Ldb.ldb >/dev/null
 for name in calc calc_var json lua miniml minipy; do
     bin/lindeboom-pst gen -o pasthon/examples/$name examples/$name/$name.ldb >/dev/null
 done
-# these have modes or hooks, which only this version knows
-for name in minic minijs minisql pasthon; do
+# these have modes or hooks, which only this version knows, or are only its examples
+for name in minic minijs minisql pasthon template calls; do
     bin/lindeboom-pst gen pasthon/examples/$name/$name.ldb >/dev/null
 done
