@@ -1301,7 +1301,7 @@ export function isX(view: TView): Integer
 a
 ----- output
 lindeboom: the parser with the hooks doesn't compile:
-TParser.pst:81:20: error E0300: expected Boolean, found Integer
+TParser.pst:82:20: error E0300: expected Boolean, found Integer
 T.ldb:2:5 needs `function isX(view: TView): Boolean` in `THooks`.
 
 ===== restartsLine

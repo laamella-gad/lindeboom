@@ -107,7 +107,8 @@ function copyRuntime(dir: String): Result[Integer, String]
     for name in RuntimeUnits do
         let fileName := "Lindeboom{name}.pst"
         let file := try open("{source}/{fileName}")
-        _ := try writeText("{dir}/{fileName}", text: try readAll(file))
+        { a copy is generated too: `pst fmt` formats the runtime here, not the copy }
+        _ := try writeText("{dir}/{fileName}", text: "generated\n{try readAll(file)}")
     return Ok(0)
 
 { The directory of the grammar at `path`, where its hooks are, from `dir`; "" if it's the

@@ -5,9 +5,9 @@ set -e
 cd "$(dirname "$0")/.."
 PST=${PST:-pst}
 mkdir -p bin
-"$PST" build pasthon/generator/Lindeboom.pst --unchecked -o bin/lindeboom-pst
+"$PST" release pasthon/generator/Lindeboom.pst -o bin/lindeboom-pst
 bin/lindeboom-pst gen pasthon/generator/Ldb.ldb >/dev/null
-"$PST" build pasthon/generator/Lindeboom.pst --unchecked -o bin/lindeboom-pst
+"$PST" release pasthon/generator/Lindeboom.pst -o bin/lindeboom-pst
 for name in calc calc_var json lua miniml minipy; do
     bin/lindeboom-pst gen -o pasthon/examples/$name examples/$name/$name.ldb >/dev/null
 done

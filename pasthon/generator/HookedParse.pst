@@ -137,6 +137,7 @@ function driver(a: GrammarAnalysis, runtimeDir: String): String
     )
     let runtime := for name in RuntimeUnits do "Lindeboom{name} from {stringLiteral(runtimeDir)}"
     return """
+        generated
         program Driver
 
         uses (

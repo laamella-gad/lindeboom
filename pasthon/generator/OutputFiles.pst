@@ -30,10 +30,3 @@ export function ownRuntime(): Result[String, String]
         if isDir(dir) then
             return Ok(dir)
     return Err("cannot find the runtime next to the program; use --runtime")
-
-{ Makes `path` and the directories above it that don't exist. }
-export function makeDirs(path: String): Result[Integer, String]
-    if path = "" or isDir(path) then
-        return Ok(0)
-    _ := try makeDirs(dirName(path))
-    return makeDir(path)

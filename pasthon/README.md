@@ -61,7 +61,9 @@ The commands and options are the Nim version's, with one more:
 `CalcVarTree.pst`, `CalcVarLexer.pst` and `CalcVarParser.pst`. They use the runtime
 with `from "<dir>"`; by default the directory of the runtime this tool was built from,
 relative to the output. `--standalone` copies the runtime into `lindeboomRuntime/`
-next to them.
+next to them. Each file it writes, the copies of the runtime too, starts with the
+directive `generated`, so `pst fmt` leaves it alone: a project can run `pst fmt . -r`
+over the generated units.
 
 `parse` runs the interpreter, unless the grammar has hooks, which the interpreter
 can't call. Then it generates the parser, builds it with `pst` together with the hooks

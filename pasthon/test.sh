@@ -128,7 +128,7 @@ mkdir "$tmp/hooked"
 
 # Pasthon's own grammar: its diagnostics are the compiler's, and the comments are where its
 # lexer finds them
-"$PST" build pasthon/examples/pasthon/PasthonCheck.pst --unchecked -o "$tmp/PasthonCheck"
+"$PST" release pasthon/examples/pasthon/PasthonCheck.pst -o "$tmp/PasthonCheck"
 for file in pasthon/tests/pasthon/*.in; do
     "$tmp/PasthonCheck" "$file" >"$tmp/out"
     same "Pasthon $(basename "$file")" "${file%.in}.out"
@@ -137,7 +137,7 @@ done
 same "Pasthon comments" pasthon/tests/pasthon/comments.out
 
 # the cases from the Nim version's tests
-"$PST" build pasthon/tests/Cases.pst --unchecked -o "$tmp/Cases"
+"$PST" release pasthon/tests/Cases.pst -o "$tmp/Cases"
 "$tmp/Cases" pasthon/tests/cases.txt
 "$tmp/Cases" pasthon/tests/cases.txt --full
 if [ "$1" != --quick ]; then
