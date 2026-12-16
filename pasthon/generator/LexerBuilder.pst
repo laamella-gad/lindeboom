@@ -20,7 +20,11 @@ function indentationOf(
         dedent: v.byName[block.dedent.value],
         opens: [],
         closes: [],
-        tabs: if block.tabs.value = "strict" then TabMode.Strict else if block.tabs.value = "error" then TabMode.Error else TabMode.Expand,
+        tabs: (
+            if block.tabs.value = "strict" then TabMode.Strict
+            else if block.tabs.value = "error" then TabMode.Error
+            else TabMode.Expand
+        ),
         tabWidth: 8,
     )
     for o in g.options do

@@ -167,7 +167,8 @@ procedure checkHooks(var c: Checker, r: Rule, a: Alternative)
             error(var c.d, e.pos, message: "hooks are not allowed in fragment rules")
         else if isHook(e) and r.isLexer and not (e.id in allowed) then
             let place := (
-                if e.body is Action(_) then "an action in a lexer rule must be the last element of an alternative" else "a predicate in a lexer rule must be at the start of an alternative"
+                if e.body is Action(_) then "an action in a lexer rule must be the last element of an alternative"
+                else "a predicate in a lexer rule must be at the start of an alternative"
             )
             error(var c.d, e.pos, message: place)
 
@@ -355,7 +356,8 @@ procedure checkUnused(var c: Checker)
 procedure checkAddedToken(var c: Checker, key: String, s: Setting)
     if s.value <> "" and not (s.value in c.declared) then
         let problem := (
-            if isLexerRule(c, s.value) then "must be declared in 'tokens \{ }', not as a lexer rule" else "is not declared; add it to 'tokens \{ }'"
+            if isLexerRule(c, s.value) then "must be declared in 'tokens \{ }', not as a lexer rule"
+            else "is not declared; add it to 'tokens \{ }'"
         )
         error(var c.d, s.pos, message: "'{key}' token '{s.value}' {problem}")
 

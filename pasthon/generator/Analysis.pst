@@ -350,8 +350,10 @@ procedure classifyRule(var a: GrammarAnalysis, i: Integer, var d: Diagnostics)
         add(
             var a.shapes[i],
             (
-                if isLeading
-                and isTrailing then Shape.Binary else if isLeading then Shape.Suffix else if isTrailing then Shape.Prefix else Shape.Primary
+                if isLeading and isTrailing then Shape.Binary
+                else if isLeading then Shape.Suffix
+                else if isTrailing then Shape.Prefix
+                else Shape.Primary
             ),
         )
         if isTrailing then
@@ -718,7 +720,9 @@ procedure nameParts(var a: GrammarAnalysis, var d: Diagnostics)
         for label, n in kindCounts do
             let i := a.labelNumbers[label]
             let use := (
-                if n.most > 1 then LabelUse.Several else if n.least = 0 then LabelUse.Sometimes else LabelUse.Always
+                if n.most > 1 then LabelUse.Several
+                else if n.least = 0 then LabelUse.Sometimes
+                else LabelUse.Always
             )
             a.labelUses[i] := max(a.labelUses[i], use)
 

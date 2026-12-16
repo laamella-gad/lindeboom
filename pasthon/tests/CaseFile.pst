@@ -52,7 +52,9 @@ procedure addLine(var target: List[Byte], line: String)
 
 function newCase(line: String, number: Integer): TestCase
     let kind := (
-        if startsWith(line, prefix: "tokens") then CaseKind.TokensCase else if startsWith(line, prefix: "tree") then CaseKind.TreeCase else CaseKind.GrammarCase
+        if startsWith(line, prefix: "tokens") then CaseKind.TokensCase
+        else if startsWith(line, prefix: "tree") then CaseKind.TreeCase
+        else CaseKind.GrammarCase
     )
     var source: List[Byte] := []
     var rule := ""

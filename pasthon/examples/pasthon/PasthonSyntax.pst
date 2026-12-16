@@ -191,7 +191,10 @@ procedure checkList(var d: Diagnostics, n: PasthonNode)
             if isFirst then
                 isMap := hasValue
             else if isMap <> hasValue then
-                let problem := if isMap then "expected ':' between key and value" else "expected ']' to close the list, found ':'"
+                let problem := (
+                    if isMap then "expected ':' between key and value"
+                    else "expected ']' to close the list, found ':'"
+                )
                 error(var d, pos(x), message: "E0040 {problem}")
             isFirst := false
 

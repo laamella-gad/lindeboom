@@ -112,10 +112,11 @@ export function toString(d: Diagnostic): String
 export function utf8Length(source: List[Byte], i: Integer): Integer
     let first := Integer(source[i])
     let size := (
-        if first < $80 then 1 else if first >= $C2
-        and first < $E0 then 2 else if first >= $E0
-        and first < $F0 then 3 else if first >= $F0
-        and first < $F5 then 4 else 0
+        if first < $80 then 1
+        else if first >= $C2 and first < $E0 then 2
+        else if first >= $E0 and first < $F0 then 3
+        else if first >= $F0 and first < $F5 then 4
+        else 0
     )
     if size = 0 or i + size > length(source) then
         return 0
