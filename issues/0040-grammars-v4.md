@@ -42,17 +42,20 @@ The root `README.md` lists it under "Grammar files". The ones that will come up 
 
 ## Tasks
 
-- [ ] A script that fetches grammars-v4 at a pinned commit into a cache outside the
-      repository, and lists the grammar projects with their start rule, files and
+- [ ] A script that fetches grammars-v4 at a pinned commit (`a998c00`, 2026-12-15)
+      into a cache outside the repository, and lists the grammar projects with their start rule, files and
       examples (from `desc.xml`, and the `pom.xml` some still have).
-- [ ] `lindeboom import`: converts `.g4` files to an `.ldb` grammar for everything
-      that is mechanical. It joins lexer and parser grammars and their imports, turns
-      `mode` sections into a `modes` block and `+=` into `=`, and keeps
-      `caseInsensitive`, channels and `type`. Each action and predicate becomes a hook
-      with a stub in the hooks unit and a note of the original code. Whatever it can't
-      convert, it reports with the line.
-- [ ] A run over all projects: import, `check`, then parse every example. A report
-      table, per grammar: imported or not and why, check errors and warnings, examples
+- [ ] A converter from `.g4` to `.ldb` for everything that is mechanical. It is a
+      program of this issue's own in `grammars-v4/`, not a command of `lindeboom`: it
+      has no use after this issue, and goes when the issue is done. It reads `.g4`
+      files with a parser that Lindeboom generates from a grammar of ANTLR's format.
+      It joins lexer and parser grammars and their imports, turns `mode` sections into
+      a `modes` block and `+=` into `=`, and keeps `caseInsensitive`, channels and
+      `type`. Each action and predicate becomes a hook with a stub in the hooks unit
+      and a note of the original code. Whatever it can't convert, it reports with the
+      line.
+- [ ] A run over all projects: convert, `check`, then parse every example. A report
+      table, per grammar: converted or not and why, check errors and warnings, examples
       parsed / failed, and time. Compare with ANTLR's own outcome, as some examples
       are meant to fail (`*.errors` files).
 - [ ] Group the failures by cause. Each missing feature that more than a few grammars
@@ -62,13 +65,41 @@ The root `README.md` lists it under "Grammar files". The ones that will come up 
       units, starting with the grammars most used (Java, C, C#, Python, JavaScript,
       SQL dialects, Lua, ...).
 - [ ] Decide where the adapted grammars live: the repository with their licenses kept,
-      or only the import script and the hooks units, with the grammars fetched. Don't
+      or only the converter's settings and the hooks units, with the grammars fetched. Don't
       check in grammars or examples whose license doesn't allow it.
 - [ ] Keep the report up to date in this issue, or in a file it names, until every
       grammar either parses its examples or has a recorded reason that it can't.
 
+## What the converter drops
+
+Everything that the converter leaves out or changes is recorded, so that we can decide
+what Lindeboom should support. Each is a line of `grammars-v4/out/<project>/notes.tsv`,
+and `grammars-v4/report.md` counts them per kind, over all grammars:
+
+| Kind | What was dropped or changed |
+|---|---|
+| `predicate`, `action` | `{...}?` and `{...}` in target code |
+| `named-action` | `@header`, `@members` and the like |
+| `rule-arguments`, `rule-returns`, `rule-locals`, `rule-throws` | the parts of a rule's head that hold target code |
+| `call-arguments` | `[...]` after a rule reference |
+| `rule-prequel`, `exception` | a rule's `options`, `@init`, `@after`, `catch` and `finally` |
+| `option` | a grammar option other than `tokenVocab` and `caseInsensitive` |
+| `channels-block`, `channel` | channels other than `HIDDEN`, which become `HIDDEN` |
+| `mode-switch` | `mode(X)`, written as `push X`: it parses the same but the stack grows |
+| `mode-changes` | several mode changes on one token, such as `popMode, mode(X)`; the last is kept |
+| `command` | other lexer commands, such as `more` |
+| `lazy-in-parser` | `*?`, `+?` and `??` in parser rules, made greedy |
+| `element-options`, `alternative-options`, `block-options` | `<...>` options other than `assoc`, and options of a block |
+| `label-renamed` | a label that is a name of every node, such as `text`, which gets a `_` |
+| `unicode-property` | `\p{...}` in a set, kept, so `check` reports it |
+| `caseless-range` | a range that `caseInsensitive` can't turn into both cases |
+| `several-grammars` | a directory with more than one main grammar; the first is taken |
+
+What `lindeboom check` then refuses, such as a lexer rule that refers to itself, is in
+the report's table of failures.
+
 ## Done when
 
-Every grammar project of the pinned commit is imported and parses its examples the way
+Every grammar project of the pinned commit is converted and parses its examples the way
 ANTLR does, or has a written reason why not, with an issue for each missing feature
 that's behind such a reason.

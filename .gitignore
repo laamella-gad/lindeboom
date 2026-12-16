@@ -38,3 +38,9 @@ outputGotten.txt
 pasthon/examples/**/*Tree.pst
 pasthon/examples/**/*Lexer.pst
 pasthon/examples/**/*Parser.pst
+
+# issue 40: generated, and the run's output
+grammars-v4/G4Tree.pst
+grammars-v4/G4Lexer.pst
+grammars-v4/G4Parser.pst
+grammars-v4/out/

@@ -1,0 +1,78 @@
+// ANTLR 4's grammar files (`.g4`), for converting the grammars of antlr/grammars-v4 to
+// Lindeboom (issue 40). Everything ANTLR accepts is read, so that the converter can say
+// what it drops.
+//
+// As in ANTLR, token names start with a capital and rule names don't, so `[...]` after
+// a rule name is its arguments, and anywhere else a set of characters. Code between
+// braces has a mode of its own, with strings and comments, so that a brace in them
+// doesn't count.
+grammar G4;
+
+modes {
+  DEFAULT : rules '}'; on '{' -> push Code;
+  Code    : rules CODE_TEXT CODE_STRING CODE_CHAR CODE_COMMENT CODE_QUOTE;
+            on '{' -> push Code; on '}' -> pop;
+}
+
+file       : flavour=('lexer' | 'parser')? 'grammar' name ';' item* EOF ;
+item       : options | imports | tokens | channels | namedCode | modeStart | rule ;
+
+options    : OPTIONS option* '}' ;
+option     : key=name '=' value=optionValue ';' ;
+optionValue: name ('.' name)* | STRING | INT | code ;
+imports    : 'import' grammarImport (',' grammarImport)* ';' ;
+grammarImport : alias=name ('=' target=name)? ;
+tokens     : TOKENS names? '}' ;
+channels   : CHANNELS names? '}' ;
+names      : name (',' name?)* ;
+namedCode  : '@' (scope=(name | 'lexer' | 'parser') '::')? key=name code ;
+modeStart  : 'mode' name ';' ;
+
+rule       : 'fragment'? name args=ARGUMENTS? ('returns' returns=ARGUMENTS)?
+             ('throws' name (',' name)*)? ('locals' locals=ARGUMENTS)?
+             rulePrequel* ':' alternative ('|' alternative)* ';' exception* ;
+rulePrequel: options | '@' key=name code ;
+exception  : 'catch' ARGUMENTS code | 'finally' code ;
+
+alternative: elementOptions? element* ('#' label=name)? ('->' command (',' command)*)? ;
+command    : key=(RULE_REF | TOKEN_REF | 'mode') ('(' value=(RULE_REF | TOKEN_REF | INT) ')')? ;
+element    : label=name op=('=' | '+=') atom suffix?    # labeled
+           | atom suffix?                               # plain
+           | code '?' elementOptions?                   # predicate
+           | code                                       # action
+           ;
+atom       : RULE_REF ARGUMENTS? elementOptions?        # ruleRef
+           | TOKEN_REF elementOptions?                  # tokenRef
+           | STRING ('..' STRING)? elementOptions?      # literal
+           | ARGUMENTS                                  # charSet
+           | '.' elementOptions?                        # wildcard
+           | '~' atom                                   # not
+           | '(' blockPrequel? alternative ('|' alternative)* ')'   # block
+           ;
+blockPrequel : options? ('@' name code)* ':' ;
+suffix     : op=('?' | '*' | '+') lazy='?'? ;
+elementOptions : '<' elementOption (',' elementOption)* '>' ;
+elementOption  : key=name ('=' value=(RULE_REF | TOKEN_REF | STRING | INT))? ;
+name       : RULE_REF | TOKEN_REF ;
+
+code       : '{' (CODE_TEXT | CODE_STRING | CODE_CHAR | CODE_COMMENT | CODE_QUOTE | code)* '}' ;
+
+TOKEN_REF    : [A-Z] [a-zA-Z0-9_]* ;
+RULE_REF     : [a-z] [a-zA-Z0-9_]* ;
+INT          : [0-9]+ ;
+STRING       : '\'' (~['\\\r\n] | '\\' ~[\r\n])* '\'' ;
+ARGUMENTS    : '[' (~[\]\\] | '\\' .)* ']' ;
+OPTIONS      : 'options' SPACE* '{' ;
+TOKENS       : 'tokens' SPACE* '{' ;
+CHANNELS     : 'channels' SPACE* '{' ;
+WS           : SPACE+ -> skip ;
+LINE_COMMENT : '//' ~[\r\n]* -> skip ;
+BLOCK_COMMENT: '/*' .*? '*/' -> skip ;
+
+CODE_TEXT    : ~[{}"'/]+ | '/' ;
+CODE_STRING  : '"' (~["\\\r\n] | '\\' .)* '"' ;
+CODE_CHAR    : '\'' (~['\\\r\n] | '\\' .)* '\'' ;
+CODE_COMMENT : '//' ~[\r\n]* | '/*' .*? '*/' ;
+CODE_QUOTE   : '\'' | '"' ;
+
+fragment SPACE : [ \t\r\n\f] ;
