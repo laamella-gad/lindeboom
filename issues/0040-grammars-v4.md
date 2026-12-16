@@ -98,6 +98,13 @@ and `grammars-v4/report.md` counts them per kind, over all grammars:
 What `lindeboom check` then refuses, such as a lexer rule that refers to itself, is in
 the report's table of failures.
 
+## Issues from the run
+
+What stops most grammars at `check` has an issue of its own: lexer rules that
+refer to themselves (41), `\p{...}` (42), `EOF` in lexer rules (43), a label
+on several alternatives (44), left recursion that can match empty input (45)
+and switching mode without the stack (46).
+
 ## Done when
 
 Every grammar project of the pinned commit is converted and parses its examples the way
