@@ -518,7 +518,7 @@ procedure writeRule(var w: Writer, i: Integer)
     put(var w, 0, "function body{name}({given}): Option[Matched]")
     let starts := heads(w.a, i)
     let bodies := for k in starts do r.alternatives[k].body
-    let members := (for k in starts do if hasLabels then w.a.kindMembers[kinds[k]] else continue)
+    let members := (for k in starts do if hasLabels then w.a.kindMembers[kinds[k]])
     if length(starts) = 1 then
         writeAlternative(var w, bodies[0], members, 0, label: 0, depth: 1)
     else

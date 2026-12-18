@@ -125,7 +125,7 @@ export function sonsWith[K, L: Equatable, T](
     n: ParseNode[K, L, T],
     label: L,
 ): List[ParseNode[K, L, T]]
-    return for x in n.sons do if x.edge = label then x else continue
+    return for x in n.sons do if x.edge = label then x
 
 { Whether `n` is a token. }
 export function isToken[K: Ordinal, L, T](n: ParseNode[K, L, T]): Boolean
@@ -284,7 +284,7 @@ export function parser[K, L, T](
         kinds: kinds,
         cache: cache,
         source: source,
-        tokens: for t in tokens do if t.hidden then continue else t,
+        tokens: for t in tokens do if not t.hidden then t,
         allTokens: tokens,
         at: 0,
         errors: [],
@@ -430,7 +430,7 @@ procedure expectAt[K, L, T](var p: Parser[K, L, T], at: Integer, expected: KindS
 procedure report[K, L, T](var p: Parser[K, L, T])
     if not p.recovering and p.failAt > p.reportedAt then
         let found := p.tokens[p.failAt]
-        var expected := for kind in p.failExpected do if kind <> 0 then kind else continue
+        var expected := for kind in p.failExpected do if kind <> 0 then kind
         if 0 in p.failExpected then
             add(var expected, 0)
         let content := for i := found.start to found.stop - 1 do p.source[i]
@@ -675,5 +675,5 @@ export function finished[K, L, T](
     skipRest(var p, var tree)
     for e in p.errors do
         syntaxError(var d, e)
-    let hidden := for t in p.allTokens do if t.hidden then t else continue
+    let hidden := for t in p.allTokens do if t.hidden then t
     return ParseResult(tree: tree, diagnostics: d, hidden: hidden)

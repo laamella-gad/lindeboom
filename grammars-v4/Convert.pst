@@ -76,16 +76,16 @@ function load(file: Path): Result[G4File, String]
     return Ok(G4File(file: file, name: name, flavour: flavourText, tree: tree))
 
 function sonsOf(n: G4Node, kind: G4NodeKind): List[G4Node]
-    return for s in n.sons do if s.kind = kind then s else continue
+    return for s in n.sons do if s.kind = kind then s
 
 function tokensOf(n: G4Node, kind: G4TokenKind): List[G4Node]
-    return for s in n.sons do if s.kind = G4NodeKind.Token and s.token = kind then s else continue
+    return for s in n.sons do if s.kind = G4NodeKind.Token and s.token = kind then s
 
 { The `.g4` files right in `dir`, by name. }
 function grammarFiles(dir: Path): Result[List[String], String]
     var names := try listDir(dir)
     sort(var names)
-    return Ok(for n in names do if extension(path(n)) = ".g4" and isFile(resolved(dir, rest: n)) then n else continue)
+    return Ok(for n in names do if extension(path(n)) = ".g4" and isFile(resolved(dir, rest: n)) then n)
 
 { ----------------------------------------------------------------------- notes }
 
@@ -355,10 +355,10 @@ function commandText(var c: Converter, n: G4Node, rule: String): Option[String]
 procedure addChange(var c: Converter, n: G4Node, rule: String, change: String)
     let changes := c.modes[c.mode].changes
     let head := "on {rule} ->"
-    let others := for x in changes do if startsWith(x, prefix: head) and x <> change then x else continue
+    let others := for x in changes do if startsWith(x, prefix: head) and x <> change then x
     if length(others) > 0 then
         note(var c, "mode-changes", n, what: "{join(others, separator: ", ")}, then {change}")
-    var kept := for x in changes do if startsWith(x, prefix: head) then continue else x
+    var kept := for x in changes do if not startsWith(x, prefix: head) then x
     add(var kept, change)
     c.modes[c.mode].changes := kept
 
@@ -680,7 +680,7 @@ procedure rewriteRecursion(var c: Converter)
 
 function grammarText(c: Converter, name: String): String
     var lines := ["grammar {name};", ""]
-    let undeclared := for t in c.tokens do if t in c.defined then continue else t
+    let undeclared := for t in c.tokens do if not (t in c.defined) then t
     if length(undeclared) > 0 then
         add(var lines, "tokens \{ {join(undeclared, separator: ", ")} }")
         add(var lines, "")

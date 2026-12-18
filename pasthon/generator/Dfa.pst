@@ -209,7 +209,7 @@ procedure dropDeadEnds(var dfa: LexerDfa)
         if dfa.next[i] >= 0 then
             add(var before[dfa.next[i]], i div dfa.classCount)
     var isLive := for a in dfa.accepts do a >= 0
-    var todo := for s := 0 to count - 1 do if isLive[s] then s else continue
+    var todo := for s := 0 to count - 1 do if isLive[s] then s
     while length(todo) > 0 do
         let s := todo[length(todo) - 1]
         removeLast(var todo)

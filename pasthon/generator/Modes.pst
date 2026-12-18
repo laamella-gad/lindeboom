@@ -21,7 +21,7 @@ const
 export function modeNames(g: Grammar): List[String]
     return concat(
         [DefaultMode],
-        for m in g.modes do if m.name = DefaultMode then continue else m.name,
+        for m in g.modes do if m.name <> DefaultMode then m.name,
     )
 
 { The block of mode `name`, if it has one. }

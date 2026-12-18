@@ -81,7 +81,7 @@ procedure checkMarker(var d: Diagnostics, marker: PasthonNode, var before: Closa
         return
     let shown := trim(text(marker.sons[0]))
     let words := split(trim(slice(shown, 1, byteLength(shown) - 1)), separator: " ")
-    let what := for w in words do if w = "" then continue else w
+    let what := for w in words do if w <> "" then w
     let at := pos(marker)
     if before.keyword = "repeat" then
         error(
@@ -400,7 +400,7 @@ function withoutParserErrorsAfterLexical(d: Diagnostics): Diagnostics
         if slice(x.message, 0, 5) in LexicalCodes then
             add(var lines, x.pos.line)
         add(var items, x)
-    d.items := for x in items do if x.pos.line in lines and not (slice(x.message, 0, 5) in LexicalCodes) then continue else x
+    d.items := for x in items do if not (x.pos.line in lines) or slice(x.message, 0, 5) in LexicalCodes then x
     return d
 
 { How many spaces `line` starts with. }

@@ -322,7 +322,7 @@ export function isOperator(a: GrammarAnalysis, r, k: Integer): Boolean
 { The alternatives that can start rule `r`. }
 export function heads(a: GrammarAnalysis, r: Integer): List[Integer]
     let count := length(a.rules[r].alternatives)
-    return for k := 0 to count - 1 do if isOperator(a, r, k) then continue else k
+    return for k := 0 to count - 1 do if not isOperator(a, r, k) then k
 
 { The tokens that can extend an expression of rule `r`. }
 export function operatorTokens(a: GrammarAnalysis, r: Integer): KindSet
@@ -731,7 +731,7 @@ procedure nameParts(var a: GrammarAnalysis, var d: Diagnostics)
 { The analysis of `g`, in which `checkGrammar` found no errors. Reports left recursion and
   problems with labels. }
 export function analyzed(g: Grammar, v: TokenVocabulary, var d: Diagnostics): GrammarAnalysis
-    let rules := for r in g.rules do if r.isLexer then continue else r
+    let rules := for r in g.rules do if not r.isLexer then r
     let noKinds := for i := 1 to g.exprCount do kindSet()
     let noNumbers := for i := 1 to g.exprCount do -1
     let noShapes: List[Shape] := []
@@ -816,7 +816,7 @@ function rulesEndingIn(a: GrammarAnalysis, lineEnds: KindSet): KindSet
                     if not endsWithLine(a, alternative.body, lineEnds, rules: ends) then
                         ends[i] := false
                         changed := true
-    return kindSet(for i := 0 to length(ends) - 1 do if ends[i] then i else continue)
+    return kindSet(for i := 0 to length(ends) - 1 do if ends[i] then i)
 
 { The layout tokens, if the grammar wants the parser to recover by lines. }
 export function lineTokens(a: GrammarAnalysis): Option[LineTokens]

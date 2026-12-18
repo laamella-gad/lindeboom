@@ -207,7 +207,7 @@ export function withBrackets(d: Diagnostics, tree: PasthonNode): Diagnostics
     { the last line ends with a newline, so only a bracket of a broken file can be left }
     let all := concat(
         bad,
-        for b in open do if b.kind <> PasthonTokenKind.DQuote then b else continue,
+        for b in open do if b.kind <> PasthonTokenKind.DQuote then b,
     )
     for b in all do
         var first := -1

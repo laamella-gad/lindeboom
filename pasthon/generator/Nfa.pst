@@ -190,7 +190,7 @@ procedure accept(
 
 { The numbers of the predicates of `a`, which stand at its start. }
 function predicatesOf(b: Builder, a: Alternative): List[Integer]
-    return (for e in elements(a) do if e.body is Predicate(name) then numberOf(b.hooks.predicates, name) else continue)
+    return (for e in elements(a) do if e.body is Predicate(name) then numberOf(b.hooks.predicates, name))
 
 { Adds alternative `a` of a lexer rule that makes tokens of `kind`. }
 procedure addLexerAlternative(

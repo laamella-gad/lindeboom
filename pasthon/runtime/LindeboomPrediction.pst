@@ -495,7 +495,7 @@ export function visiblePredicates(net: Network, decision: Integer): KindSet
 { The configurations that leave the start rule at the end of the input: at once, or after
   explicit `EOF`s, which as in ANTLR match the end of the input again and again. }
 function ending(net: Network, configs: List[Config], local: Boolean, s: ref Stacks): List[Config]
-    var result := for c in configs do if c.state < 0 then c else continue
+    var result := for c in configs do if c.state < 0 then c
     var seen: Set[Config] := []
     var current := advanced(net, configs, kind: 0)
     while length(current) > 0 do

@@ -86,7 +86,7 @@ function load(grammarPath: Path, parser: Boolean): Result[Loaded, Integer]
 
 function check(grammarPath: Path): Result[Integer, Integer]
     let l := try load(grammarPath, parser: true)
-    let lexerRules := length(for r in l.g.rules do if r.isLexer then r else continue)
+    let lexerRules := length(for r in l.g.rules do if r.isLexer then r)
     let parserRules := length(l.g.rules) - lexerRules
     writeln("{toString(grammarPath)}: ok ({parserRules} parser rules, {lexerRules} lexer rules)")
     return Ok(0)
