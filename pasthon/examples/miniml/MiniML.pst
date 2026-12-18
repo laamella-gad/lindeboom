@@ -16,7 +16,7 @@ program MiniML
 
 uses (
     Env, Files, IO, LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime", MiniMLParser,
-    MiniMLTree, Strings, Terminal
+    MiniMLTree, Paths, Strings, Terminal
 )
 
 type
@@ -234,7 +234,7 @@ procedure readCommands(var s: Session)
         execute(var s, pending, fileName: "stdin")
 
 var session := Session(types: [:], values: [])
-for path in args() do
-    execute(var session, readAll(open(path).get()).get(), fileName: path)
+for file in args() do
+    execute(var session, readAll(open(path(file)).get()).get(), fileName: file)
 if length(args()) = 0 then
     readCommands(var session)

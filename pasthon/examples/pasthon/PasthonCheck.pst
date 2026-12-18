@@ -5,11 +5,11 @@ program PasthonCheck
 
 uses (
     Env, Files, IO, LindeboomDiagnostics from "../../runtime", LindeboomParser from "../../runtime",
-    LindeboomPrediction from "../../runtime", PasthonSyntax, Strings
+    LindeboomPrediction from "../../runtime", Paths, PasthonSyntax, Strings
 )
 
-function load(path: String): String
-    return readAll(open(path).get()).get()
+function load(file: String): String
+    return readAll(open(path(file)).get()).get()
 
 { With `--comments`, it prints where the comments are instead. }
 let showComments := args()[0] = "--comments"

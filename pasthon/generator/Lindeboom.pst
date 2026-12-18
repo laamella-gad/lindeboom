@@ -62,13 +62,13 @@ function reportAll(d: Diagnostics): Boolean
 
 { Reads, checks and analyzes a grammar, the parser rules only if `parser`. Reports what is
   wrong; the error is then the exit status. }
-function load(path: String, parser: Boolean): Result[Loaded, Integer]
-    let source := readBytes(path)
+function load(grammarPath: Path, parser: Boolean): Result[Loaded, Integer]
+    let source := readBytes(grammarPath)
     if source is Ok(text) then
-        var d := diagnostics(path)
+        var d := diagnostics(toString(grammarPath))
         if readGrammar(text, var d) is Some(read) then
             var g := read
-            if readBytes(hooksPath(g, path)) is Ok(hooks) then
+            if readBytes(hooksPath(g, grammarPath)) is Ok(hooks) then
                 g := withHooksUnit(g, text: fromBytes(hooks))
             if not hasErrors(d) then
                 checkGrammar(g, var d)
@@ -81,63 +81,60 @@ function load(path: String, parser: Boolean): Result[Loaded, Integer]
                 return Err(1)
         _ := reportAll(d)
         return Err(1)
-    complain("cannot read '{path}'")
+    complain("cannot read '{toString(grammarPath)}'")
     return Err(2)
 
-function check(path: String): Result[Integer, Integer]
-    let l := try load(path, parser: true)
+function check(grammarPath: Path): Result[Integer, Integer]
+    let l := try load(grammarPath, parser: true)
     let lexerRules := length(for r in l.g.rules do if r.isLexer then r else continue)
     let parserRules := length(l.g.rules) - lexerRules
-    writeln("{path}: ok ({parserRules} parser rules, {lexerRules} lexer rules)")
+    writeln("{toString(grammarPath)}: ok ({parserRules} parser rules, {lexerRules} lexer rules)")
     return Ok(0)
 
 { ----------------------------------------------------------------------- generating }
 
-function writeText(path: String, text: String): Result[Integer, String]
-    let written := writeFile(path, text)
+function writeText(file: Path, text: String): Result[Integer, String]
+    let written := writeFile(file, text)
     if isErr(written) then
-        return Err("cannot write '{path}'")
-    writeln("wrote {path}")
+        return Err("cannot write '{toString(file)}'")
+    writeln("wrote {toString(file)}")
     return written
 
 { Copies the runtime into `dir`. }
-function copyRuntime(dir: String): Result[Integer, String]
+function copyRuntime(dir: Path): Result[Integer, String]
     let source := try ownRuntime()
     _ := try makeDirs(dir)
     for name in RuntimeUnits do
         let fileName := "Lindeboom{name}.pst"
-        let file := try open("{source}/{fileName}")
+        let file := try open(resolved(source, rest: fileName))
         { a copy is generated too: `pst fmt` formats the runtime here, not the copy }
-        _ := try writeText("{dir}/{fileName}", text: "generated\n{try readAll(file)}")
+        _ := try writeText(resolved(dir, rest: fileName), text: "generated\n{try readAll(file)}")
     return Ok(0)
 
-{ The directory of the grammar at `path`, where its hooks are, from `dir`; "" if it's the
-  same one. }
-function hooksDirFrom(dir: String, path: String): Result[String, String]
-    let own := if dirName(path) = "" then "." else dirName(path)
-    let way := try pathFrom(dir, target: own)
+{ The directory of the grammar at `grammarPath`, where its hooks are, from `dir`, as the
+  generated code names it; "" if it's the same one. }
+function hooksDirFrom(dir: Path, grammarPath: Path): Result[String, String]
+    let way := sourceText(try pathFrom(dir, target: parent(grammarPath)))
     return Ok(if way = "." then "" else way)
 
 function writeUnits(
     l: Loaded,
     a: GrammarAnalysis,
-    path: String,
+    grammarPath: Path,
     options: Options,
 ): Result[Integer, String]
-    var dir := if options.outDir <> "" then options.outDir else dirName(path)
-    if dir = "" then
-        dir := "."
+    let dir := if options.outDir <> "" then path(options.outDir) else parent(grammarPath)
     if isErr(makeDirs(dir)) or not isDir(dir) then
-        return Err("cannot create '{dir}'")
+        return Err("cannot create '{toString(dir)}'")
     var runtimeDir := options.runtimeDir
     if options.standalone then
         runtimeDir := StandaloneDir
-        _ := try copyRuntime("{dir}/{StandaloneDir}")
+        _ := try copyRuntime(resolved(dir, rest: StandaloneDir))
     else if runtimeDir = "" then
-        runtimeDir := try pathFrom(dir, target: try ownRuntime())
-    let grammarFile := baseName(path)
-    let hooksDir := if hasHooks(l.g) then try hooksDirFrom(dir, path) else ""
-    let base := "{dir}/{unitPrefix(l.g)}"
+        runtimeDir := sourceText(try pathFrom(dir, target: try ownRuntime()))
+    let grammarFile := name(grammarPath)
+    let hooksDir := if hasHooks(l.g) then try hooksDirFrom(dir, grammarPath) else ""
+    let base := unitPrefix(l.g)
     let lexer := lexerUnit(
         l.g,
         l.v,
@@ -147,22 +144,22 @@ function writeUnits(
         hooksDir: hooksDir,
     )
     let tree := treeUnit(a, grammarFile, runtimeDir: runtimeDir)
-    _ := try writeText("{base}Tree.pst", text: tree)
-    _ := try writeText("{base}Lexer.pst", text: lexer)
-    return writeText("{base}Parser.pst", text: parserUnit(
+    _ := try writeText(resolved(dir, rest: "{base}Tree.pst"), text: tree)
+    _ := try writeText(resolved(dir, rest: "{base}Lexer.pst"), text: lexer)
+    return writeText(resolved(dir, rest: "{base}Parser.pst"), text: parserUnit(
         a,
         grammarFile,
         runtimeDir: runtimeDir,
         hooksDir: hooksDir,
     ))
 
-function generate(path: String, options: Options): Result[Integer, Integer]
-    let l := try load(path, parser: true)
+function generate(grammarPath: Path, options: Options): Result[Integer, Integer]
+    let l := try load(grammarPath, parser: true)
     if l.a is Some(a) then
-        if writeUnits(l, a, path, options) is Err(message) then
+        if writeUnits(l, a, grammarPath, options) is Err(message) then
             complain(message)
             return Err(2)
-        for problem in hookProblems(l.g, path, severity: "warning") do
+        for problem in hookProblems(l.g, grammarPath, severity: "warning") do
             writelnErr(problem)
     return Ok(0)
 
@@ -187,51 +184,51 @@ function startRule(a: GrammarAnalysis, name: String): Option[Integer]
 function runHooked(
     l: Loaded,
     a: GrammarAnalysis,
-    path: String,
-    inputPath: String,
+    grammarPath: Path,
+    inputPath: Path,
     rule: Integer,
     tree: Boolean,
 ): Integer
-    let problems := hookProblems(l.g, path, severity: "error")
+    let problems := hookProblems(l.g, grammarPath, severity: "error")
     for problem in problems do
         writelnErr(problem)
     if length(problems) > 0 then
         return 1
-    case hookedParser(a, l.tables, path, version: Version) of
+    case hookedParser(a, l.tables, grammarPath, version: Version) of
         Ok(parser):
             let name := if rule < 0 then "-" else a.rules[rule].name
-            let status := run(parser, [name, if tree then "tree" else "", inputPath])
+            let status := run(parser, [name, if tree then "tree" else "", toString(inputPath)])
             if status is Ok(code) then
                 return code
-            complain("cannot run '{parser}'")
+            complain("cannot run '{toString(parser)}'")
             return 2
         Err(message):
             complain(message)
             return 2
 
-function parse(path: String, inputPath: String, options: Options): Result[Integer, Integer]
-    let l := try load(path, parser: true)
+function parse(grammarPath: Path, inputPath: Path, options: Options): Result[Integer, Integer]
+    let l := try load(grammarPath, parser: true)
     if readBytes(inputPath) is Ok(source) then
         if l.a is Some(a) then
             if options.tokens and not isEmpty(hooksOf(l.g, inLexer: true)) then
-                return Ok(runHooked(l, a, path, inputPath, rule: -1, tree: false))
+                return Ok(runHooked(l, a, grammarPath, inputPath, rule: -1, tree: false))
             if options.tokens then
-                return Ok(printTokens(l, source, fileName: inputPath))
+                return Ok(printTokens(l, source, fileName: toString(inputPath)))
             if startRule(a, options.rule) is Some(rule) then
                 if hasHooks(l.g) then
-                    return Ok(runHooked(l, a, path, inputPath, rule: rule, tree: options.tree))
-                var d := diagnostics(inputPath)
+                    return Ok(runHooked(l, a, grammarPath, inputPath, rule: rule, tree: options.tree))
+                var d := diagnostics(toString(inputPath))
                 let tokens := tokenize(l.tables, source, var d)
                 let result := interpret(a, tokens, source, rule, d)
                 let failed := reportAll(result.diagnostics)
                 if options.tree then
                     write(treeText(result.tree, treeNames(a)))
                 else if not failed then
-                    writeln("{inputPath}: ok")
+                    writeln("{toString(inputPath)}: ok")
                 return Ok(if failed then 1 else 0)
             complain("no parser rule '{options.rule}'")
             return Err(2)
-    complain("cannot read '{inputPath}'")
+    complain("cannot read '{toString(inputPath)}'")
     return Err(2)
 
 function command(arguments: List[String]): Result[Integer, Integer]
@@ -277,11 +274,11 @@ function command(arguments: List[String]): Result[Integer, Integer]
                     return Err(2)
                 add(var names, argument)
     if pending = "" and length(names) = 2 and names[0] = "check" then
-        return check(names[1])
+        return check(path(names[1]))
     if pending = "" and length(names) = 2 and names[0] = "gen" then
-        return generate(names[1], options)
+        return generate(path(names[1]), options)
     if pending = "" and length(names) = 3 and names[0] = "parse" then
-        return parse(names[1], inputPath: names[2], options: options)
+        return parse(path(names[1]), inputPath: path(names[2]), options: options)
     writelnErr(Usage)
     return Err(2)
 

@@ -5,7 +5,7 @@ program Pretty
 
 uses (
     Env, Files, IO, JsonParser, JsonTree, LindeboomDiagnostics from "../../runtime",
-    LindeboomParser from "../../runtime", Strings
+    LindeboomParser from "../../runtime", Paths, Strings
 )
 
 { The number that 4 hex digits from `start` on stand for. }
@@ -88,8 +88,8 @@ procedure addPretty(var parts: List[String], n: JsonNode, indent: Integer)
         Json: addPretty(var parts, n.sons[0], indent)
         Number, True, False, Null, Token, Error: add(var parts, text(n))
 
-let path := if length(args()) > 0 then args()[0] else "/dev/stdin"
-let result := parseJson(readAll(open(path).get()).get(), fileName: path)
+let input := if length(args()) > 0 then args()[0] else "/dev/stdin"
+let result := parseJson(readAll(open(path(input)).get()).get(), fileName: input)
 for d in sorted(result.diagnostics) do
     writelnErr(toString(d))
 if hasErrors(result.diagnostics) then

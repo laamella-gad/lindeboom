@@ -2,31 +2,38 @@ unit OutputFiles
 
 { Reading and writing the files of the command line tool. }
 
-uses Env, Files, Paths
+uses Env, Files, Paths, Strings
 
-export function readBytes(path: String): Result[List[Byte], String]
-    let file := try open(path)
-    return readAllBytes(file)
+export function readBytes(file: Path): Result[List[Byte], String]
+    let opened := try open(file)
+    return readAllBytes(opened)
 
-export function writeFile(path: String, text: String): Result[Integer, String]
-    let file := try create(path)
-    let count := try writeAll(file, text)
-    _ := try close(file)
+export function writeFile(file: Path, text: String): Result[Integer, String]
+    let created := try create(file)
+    let count := try writeAll(created, text)
+    _ := try close(created)
     return Ok(count)
 
 { The path of directory `target` from directory `base`, both of which exist; from the root
   if they have nothing else in common. }
-export function pathFrom(base: String, target: String): Result[String, String]
+export function pathFrom(base: Path, target: Path): Result[Path, String]
     let there := try realPath(target)
     let here := try realPath(base)
-    if take(iter(components(there)), 2).collect() <> take(iter(components(here)), 2).collect() then
+    if take(iter(names(there)), 1).collect() <> take(iter(names(here)), 1).collect() then
         return Ok(there)
     return Ok(relativeTo(there, base: here).get())
 
+{ `p` as generated code names it in `uses ... from`: with `/` on every system, which the
+  compiler takes on Windows too, so that the code builds wherever it goes. }
+export function sourceText(p: Path): String
+    let root := replace(root(p), target: "\\", replacement: "/")
+    let text := "{root}{join(names(p), separator: "/")}"
+    return if text = "" then "." else text
+
 { The directory of the runtime's units: next to the program, or in its repository. }
-export function ownRuntime(): Result[String, String]
-    let here := dirName(programPath())
-    for dir in ["{here}/runtime", "{here}/../pasthon/runtime"] do
+export function ownRuntime(): Result[Path, String]
+    let here := parent(programPath())
+    for dir in [resolved(here, rest: "runtime"), resolved(here, rest: "../pasthon/runtime")] do
         if isDir(dir) then
             return Ok(dir)
     return Err("cannot find the runtime next to the program; use --runtime")

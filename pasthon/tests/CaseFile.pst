@@ -8,7 +8,7 @@ unit CaseFile
   expected output, after `> `: the diagnostics of the grammar; the tokens and
   the errors; or the errors and the tree. Bytes are written as in `\n`, `\\` and `\xE9`. }
 
-uses Files, Strings
+uses Files, Paths, Strings
 
 type
     export CaseKind = (GrammarCase, TokensCase, TreeCase)
@@ -65,8 +65,8 @@ function newCase(line: String, number: Integer): TestCase
             rule := split(line, separator: " ")[1]
     return TestCase(kind: kind, line: number, rule: rule, source: source, expected: [])
 
-export function readCases(path: String): Result[List[TestCase], String]
-    let text := try readAll(try open(path))
+export function readCases(file: Path): Result[List[TestCase], String]
+    let text := try readAll(try open(file))
     var cases: List[TestCase] := []
     var number := 0
     for line in lines(text) do
