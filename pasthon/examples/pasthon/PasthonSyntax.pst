@@ -10,6 +10,7 @@ uses (
 
 const
     IndentWidth = 4
+    OperatorGone = "'operator' is no longer written: a routine is an operator routine by its name and the record of its unit that it takes (SPEC §4.4)"
     StatementKinds = [
         PasthonNodeKind.VarDecl, PasthonNodeKind.If, PasthonNodeKind.While, PasthonNodeKind.Repeat, PasthonNodeKind.For,
         PasthonNodeKind.Case, PasthonNodeKind.Defer, PasthonNodeKind.Simple, PasthonNodeKind.Return,
@@ -208,6 +209,12 @@ procedure checkContracts(var d: Diagnostics, n: PasthonNode)
             else if ensured then
                 error(var d, pos(x), message: "E0040 'requires' must come before 'ensures'")
 
+{ The word `operator` before a routine is no longer written. }
+procedure checkOperator(var d: Diagnostics, n: PasthonNode)
+    for x in n.sons do
+        if isToken(x, PasthonTokenKind.ID) and text(x) = "operator" then
+            error(var d, pos(x), message: "E0051 {OperatorGone}")
+
 { A type in an external block is a C record. }
 procedure checkExternTypes(var d: Diagnostics, n: PasthonNode)
     for x in n.sons do
@@ -297,6 +304,7 @@ procedure checkNode(
                 checkExternTypes(var d, n)
         Routine:
             checkMarkers(var d, n)
+            checkOperator(var d, n)
             checkContracts(var d, n)
         TopItem:
             if isUnit and length(n.sons) > 0 and not isBroken(n) then

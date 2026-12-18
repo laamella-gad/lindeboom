@@ -1,0 +1,3 @@
+== pasthon/tests/pasthon/Operator.in
+7:1 E0051 'operator' is no longer written: a routine is an operator routine by its name and the record of its unit that it takes (SPEC §4.4)
+10:8 E0051 'operator' is no longer written: a routine is an operator routine by its name and the record of its unit that it takes (SPEC §4.4)

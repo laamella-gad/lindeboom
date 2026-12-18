@@ -791,12 +791,10 @@ function declarationOf(c: ref Conv, n: N, directives: List[Directive]): Decl
                 else
                     add(var post, e)
             let stmts := stmtsOf(c, n)
-            let ids := tokensWith(n, PasthonTokenKind.ID)
             return Routine(
                 span: start,
                 exported: isSome(tokenOf(n, PasthonTokenKind.Export)),
                 isUnsafe: isSome(tokenOf(n, PasthonTokenKind.Unsafe)),
-                isOperator: length(ids) > 0,
                 sig: sig,
                 pre: pre,
                 post: post,

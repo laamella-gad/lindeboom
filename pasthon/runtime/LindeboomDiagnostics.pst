@@ -43,7 +43,7 @@ type
         { In the order they were found; `sorted` gives them in source order. }
         export items: List[Diagnostic]
 
-operator function compare(a, b: SourcePos): Order
+function compare(a, b: SourcePos): Order
     let x := if a.line = b.line then a.column else a.line
     let y := if a.line = b.line then b.column else b.line
     return if x < y then Order.Less else if x > y then Order.Greater else Order.Equal

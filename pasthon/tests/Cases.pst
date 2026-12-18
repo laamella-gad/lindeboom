@@ -63,7 +63,7 @@ function interpreted(l: Loaded, c: TestCase, full: Boolean): String
     let r := interpret(l.a, tokens, c.source, l.a.ruleNumbers[c.rule], d, cache)
     return "{reportOf(r.diagnostics)}{treeText(r.tree, treeNames(l.a))}"
 
-procedure compare(var r: Runner, c: TestCase, got: String)
+procedure compareOutput(var r: Runner, c: TestCase, got: String)
     let expected := fromBytes(c.expected)
     if got = expected then
         inc(var r.passed)
@@ -160,7 +160,7 @@ procedure runGenerated(var r: Runner, l: Loaded, cases: List[TestCase], pst: Pat
     if status <> 0 then
         writeln("line {cases[0].line}: exit status {status}")
     for i := 0 to length(cases) - 1 do
-        compare(var r, cases[i], if i < length(outputs) then outputs[i] else "nothing\n")
+        compareOutput(var r, cases[i], if i < length(outputs) then outputs[i] else "nothing\n")
 
 { ----------------------------------------------------------------------- }
 
@@ -178,7 +178,7 @@ procedure main()
         let report := case loaded of
             Ok(l): l.report
             Err(report): report
-        compare(var r, cases[i], report)
+        compareOutput(var r, cases[i], report)
         var own: List[TestCase] := []
         inc(var i)
         while i < length(cases) and cases[i].kind <> CaseKind.GrammarCase do
@@ -187,7 +187,7 @@ procedure main()
         if loaded is Ok(l) then
             if option <> "--gen" then
                 for c in own do
-                    compare(var r, c, interpreted(l, c, full: option = "--full"))
+                    compareOutput(var r, c, interpreted(l, c, full: option = "--full"))
             else if length(own) > 0 then
                 runGenerated(var r, l, own, path(args()[2]), dir: path(args()[3]))
     writeln("{r.passed} passed, {r.failures} failed")

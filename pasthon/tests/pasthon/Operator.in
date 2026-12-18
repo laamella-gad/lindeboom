@@ -1,0 +1,14 @@
+unit Ops
+
+type
+    Money = record
+        cents: Integer
+
+operator function plus(a, b: Money): Money
+    return Money(cents: a.cents + b.cents)
+
+export operator function equals(a, b: Money): Boolean
+    return a.cents = b.cents
+
+function minus(a, b: Money): Money
+    return Money(cents: a.cents - b.cents)

@@ -28,7 +28,7 @@ export function area(s: Shape): Real
         Rect(r): r.width * r.height
 { end function area }
 
-operator function compare(a, b: Shape): Order
+function compare(a, b: Shape): Order
     let x := area(a)
     return if x < area(b) then Order.Less else if x > area(b) then Order.Greater else Order.Equal
 

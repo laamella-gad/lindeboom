@@ -43,17 +43,17 @@ procedure dropZeros(var set: KindSet)
     while length(set.words) > 0 and set.words[length(set.words) - 1] = 0 do
         removeLast(var set.words)
 
-operator function contains(set: KindSet, kind: Integer): Boolean
+function contains(set: KindSet, kind: Integer): Boolean
     let word := kind shr 6
     return word < length(set.words) and ((set.words[word] shr (kind and 63)) and 1) = 1
 
 { The union. }
-operator function plus(a, b: KindSet): KindSet
+function plus(a, b: KindSet): KindSet
     include(var a, other: b)
     return a
 
 { What is in `a` and not in `b`. }
-operator function minus(a, b: KindSet): KindSet
+function minus(a, b: KindSet): KindSet
     var set := a
     for i := 0 to min(length(a.words), length(b.words)) - 1 do
         set.words[i] := set.words[i] and not b.words[i]
@@ -61,7 +61,7 @@ operator function minus(a, b: KindSet): KindSet
     return set
 
 { The intersection. }
-operator function times(a, b: KindSet): KindSet
+function times(a, b: KindSet): KindSet
     var set := kindSet()
     for i := 0 to min(length(a.words), length(b.words)) - 1 do
         add(var set.words, a.words[i] and b.words[i])

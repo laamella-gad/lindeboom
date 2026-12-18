@@ -139,7 +139,8 @@ export function hasHeader(view: PasthonView, state: FileKind): Boolean
             else: inc(var k)
     return false
 
-{ `from`, `name` and `operator` are words that programs can use as names. }
+{ `from`, `name` and `operator` are words that programs can use as names. `operator` before
+  a routine is read so that it can be reported: it is no longer written. }
 export function isFrom(view: PasthonView, state: FileKind): Boolean
     return lookText(view, 1) = "from"
 
