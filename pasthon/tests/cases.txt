@@ -12546,7 +12546,7 @@ grammar
 grammar
 | grammar G;
 | a : X ; X : 'x' -> jump ;
-> g.ldb:2:20: error: unknown lexer command 'jump' (expected skip, channel or type)
+> g.ldb:2:20: error: unknown lexer command 'jump' (expected skip, more, channel or type)
 
 grammar
 | grammar G;
@@ -12644,12 +12644,12 @@ grammar
 grammar
 | grammar G;
 | a : A ; A : '(' A? ')' ;
-> g.ldb:2:17: error: lexer rule 'A' refers to itself
+> g.ldb:2:17: error: lexer rule 'A' refers to itself; modes can nest instead
 
 grammar
 | grammar G;
 | a : A ; A : '(' B ')' ; fragment B : A | 'x' ;
-> g.ldb:2:38: error: lexer rule 'A' refers to itself
+> g.ldb:2:38: error: lexer rule 'A' refers to itself; modes can nest instead
 
 grammar
 | grammar G;
@@ -22030,7 +22030,7 @@ grammar
 | WS      : [ \\t\\r\\n]+ -> skip ;
 | COMMENT : '#' ~[\\n]* -> chnnel(HIDDEN) ;
 |
-> g.ldb:31:25: error: unknown lexer command 'chnnel' (expected skip, channel or type)
+> g.ldb:31:25: error: unknown lexer command 'chnnel' (expected skip, more, channel or type)
 
 grammar
 | // A small Python-like language: statements, blocks by indentation, expressions.
@@ -22093,7 +22093,7 @@ grammar
 | LINE_CONT : '\\\\' '\\r'? '\\n'       -> skp ;
 | fragment DIGIT : [0-9] ;
 |
-> g.ldb:58:38: error: unknown lexer command 'skp' (expected skip, channel or type)
+> g.ldb:58:38: error: unknown lexer command 'skp' (expected skip, more, channel or type)
 
 grammar
 | // Exercises every parser construct; used by tparsecodegen.
@@ -29509,8 +29509,8 @@ grammar
 > g.ldb:1:23: error: lexer command 'skip' takes no argument
 
 grammar
-| grammar G; A : 'x' -> more ;
-> g.ldb:1:23: error: unknown lexer command 'more' (expected skip, channel or type)
+| grammar G; A : 'x' -> more(X) ;
+> g.ldb:1:23: error: lexer command 'more' takes no argument
 
 grammar
 | grammar G; a : <assok=left> 'x' ;

@@ -87,7 +87,8 @@ and `grammars-v4/report.md` counts them per kind, over all grammars:
 | `channels-block`, `channel` | channels other than `HIDDEN`, which become `HIDDEN` |
 | `mode-switch` | `mode(X)`, written as `push X`: it parses the same but the stack grows |
 | `mode-changes` | several mode changes on one token, such as `popMode, mode(X)`; the last is kept |
-| `command` | other lexer commands, such as `more` |
+| `command` | lexer commands Lindeboom lacks; with `more`, the others go and `more` stays |
+| `recursion-as-loop`, `recursion-as-modes`, `recursion-counted` | not dropped but rewritten: a lexer rule that refers to itself (issue 41) |
 | `lazy-in-parser` | `*?`, `+?` and `??` in parser rules, made greedy |
 | `element-options`, `alternative-options`, `block-options` | `<...>` options other than `assoc`, and options of a block |
 | `label-renamed` | a label that is a name of every node, such as `text`, which gets a `_` |

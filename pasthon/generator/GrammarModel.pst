@@ -73,7 +73,7 @@ type
         export label: String
         export body: ExprBody
 
-    export LexerCommandKind = (Skip, Channel, TokenType)
+    export LexerCommandKind = (Skip, Channel, TokenType, More)
 
     export LexerCommand = record
         export pos: SourcePos

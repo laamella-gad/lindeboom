@@ -16,9 +16,9 @@ unit LindeboomLexer
 uses LindeboomDiagnostics, Strings
 
 type
-    { What becomes of text a rule matches: a token, a token the parser doesn't see, or
-      nothing. }
-    export TokenAction = (Emit, Hide, Skip)
+    { What becomes of text a rule matches: a token, a token the parser doesn't see,
+      nothing, or the start of the token that the next match makes (`more`). }
+    export TokenAction = (Emit, Hide, Skip, More)
 
     { How tabs in indentation count: to the next multiple of the tab width, the same but
       an error where the result depends on that width, or always an error. }
@@ -42,6 +42,8 @@ type
     export LexerMode = record
         export predicates: List[Integer]
         export starts: List[Integer]
+        { The input may end in the mode (`on EOF -> pop`). }
+        export mayEnd: Boolean := false
 
     export LexerTables = record
         { The class of each of the 256 bytes. }
@@ -84,6 +86,12 @@ type
         export tokens: List[LexerToken]
         { The modes that were entered, the current one last. }
         modes: List[Integer]
+        { The token that entered each of them but the first; hidden if the parser doesn't
+          see it. }
+        entries: List[LexerToken]
+        { Where the token that matches with `more` began, -1 without one, and its place. }
+        moreStart: Integer
+        morePos: SourcePos
         pos: SourcePos
         { The state that accepted the match, or -1. }
         accepted: Integer
@@ -243,6 +251,9 @@ export function lexer(tables: LexerTables, source: List[Byte]): Lexer
         stop: 0,
         tokens: [],
         modes: [0],
+        entries: [],
+        moreStart: -1,
+        morePos: SourcePos(line: 1, column: 1),
         pos: SourcePos(line: 1, column: 1),
         accepted: -1,
         failed: false,
@@ -287,29 +298,54 @@ export procedure finish(var l: Lexer, var d: Diagnostics)
             )
             syntaxError(var d, e)
         l.failed := true
+        l.moreStart := -1
     else
         l.failed := false
         let action := l.tables.acceptAction[l.accepted]
-        if action <> Integer(TokenAction.Skip) then
-            let t := LexerToken(
-                kind: l.tables.acceptKind[l.accepted],
-                start: l.start,
-                stop: l.stop,
-                line: l.pos.line,
-                column: l.pos.column,
-                hidden: action = Integer(TokenAction.Hide),
-            )
+        let isMore := action = Integer(TokenAction.More)
+        if isMore and l.moreStart < 0 then
+            l.moreStart := l.start
+            l.morePos := l.pos
+        let at := if l.moreStart >= 0 then l.morePos else l.pos
+        let t := LexerToken(
+            kind: l.tables.acceptKind[l.accepted],
+            start: if l.moreStart >= 0 then l.moreStart else l.start,
+            stop: l.stop,
+            line: at.line,
+            column: at.column,
+            hidden: action <> Integer(TokenAction.Emit),
+        )
+        if action = Integer(TokenAction.Emit) or action = Integer(TokenAction.Hide) then
             add(var l.tokens, t)
+        if not isMore then
+            l.moreStart := -1
         if length(l.tables.changes) > 0 then
             let change := l.tables.changes[l.accepted]
             if change = 1 and length(l.modes) > 1 then
                 removeLast(var l.modes)
+                removeLast(var l.entries)
             else if change > 1 then
                 add(var l.modes, change - 2)
+                add(var l.entries, t)
     advance(var l.pos, l.source, l.start, l.stop)
 
-{ The tokens of the source, when the lexer is done, ending with the end of the input. }
+{ The tokens of the source, when the lexer is done, ending with the end of the input. If
+  the input ends in a mode that a token the parser doesn't see entered, such as the start
+  of a comment, the parser can't tell, so this reports it, unless the mode allows it. }
 export function finished(l: Lexer, var d: Diagnostics): List[LexerToken]
+    for i := 0 to length(l.entries) - 1 do
+        let entry := l.entries[i]
+        if entry.hidden and not l.tables.modes[l.modes[i + 1]].mayEnd then
+            let opener := textOf(l.source, entry.start, entry.stop)
+            let message := "'{opener}' is not closed before the end of the input"
+            syntaxError(var d, SyntaxError(pos: pos(entry), message: message))
+            return finishedTokens(l, var d)
+    if l.moreStart >= 0 then
+        let message := "the token that starts here is not finished before the end of the input"
+        syntaxError(var d, SyntaxError(pos: l.morePos, message: message))
+    return finishedTokens(l, var d)
+
+function finishedTokens(l: Lexer, var d: Diagnostics): List[LexerToken]
     let size := length(l.source)
     let last := LexerToken(
         kind: 0,
@@ -348,6 +384,7 @@ export procedure setStop(var l: Lexer, stop: Integer)
   the end of a line. }
 export procedure leaveModes(var l: Lexer)
     l.modes := [0]
+    l.entries := []
 
 { How many modes were entered and not left. }
 export function modeDepth(l: Lexer): Integer

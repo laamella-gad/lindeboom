@@ -21,7 +21,7 @@ const
 
 type
     G4File = record
-        path: String
+        file: Path
         name: String
         { "", "lexer" or "parser" }
         flavour: String
@@ -32,36 +32,48 @@ type
         rules: List[String]
         changes: List[String]
 
+    { A lexer rule as converted; `text` can become several rules. }
+    LexerRule = record
+        name: String
+        text: String
+        node: G4Node
+        isFragment: Boolean
+        mode: Integer
+        file: Path
+
     Converter = record
-        dir: String
-        path: String
+        dir: Path
+        { the file being converted }
+        file: Path
         notes: List[String]
         parserRules: List[String]
-        lexerRules: List[String]
+        lexerRules: List[LexerRule]
+        { Rules that go before the others, to win where they match as much. }
+        firstRules: List[String]
         defined: Set[String]
         tokens: List[String]
         modes: List[Mode]
         mode: Integer
         caseInsensitive: Boolean
         firstParserRule: String
-        loaded: Set[String]
+        loaded: Set[Path]
 
 { ----------------------------------------------------------------------- the files }
 
-function readText(path: String): Result[String, String]
-    let file := try open(path)
-    let text := try readAll(file)
-    _ := try close(file)
+function readText(file: Path): Result[String, String]
+    let opened := try open(file)
+    let text := try readAll(opened)
+    _ := try close(opened)
     return Ok(text)
 
-function load(path: String): Result[G4File, String]
-    let result := parseFile(try readText(path), fileName: path)
+function load(file: Path): Result[G4File, String]
+    let result := parseFile(try readText(file), fileName: toString(file))
     if hasErrors(result.diagnostics) then
         return Err(toString(sorted(result.diagnostics)[0]))
     let tree := result.tree
     let flavourText := if flavour(tree) is Some(f) then text(f) else ""
     let name := text(sonsOf(tree, G4NodeKind.Name)[0])
-    return Ok(G4File(path: path, name: name, flavour: flavourText, tree: tree))
+    return Ok(G4File(file: file, name: name, flavour: flavourText, tree: tree))
 
 function sonsOf(n: G4Node, kind: G4NodeKind): List[G4Node]
     return for s in n.sons do if s.kind = kind then s else continue
@@ -70,15 +82,15 @@ function tokensOf(n: G4Node, kind: G4TokenKind): List[G4Node]
     return for s in n.sons do if s.kind = G4NodeKind.Token and s.token = kind then s else continue
 
 { The `.g4` files right in `dir`, by name. }
-function grammarFiles(dir: String): Result[List[String], String]
+function grammarFiles(dir: Path): Result[List[String], String]
     var names := try listDir(dir)
     sort(var names)
-    return Ok(for n in names do if extension(n) = ".g4" and isFile(joinPath(dir, n)) then n else continue)
+    return Ok(for n in names do if extension(path(n)) = ".g4" and isFile(resolved(dir, rest: n)) then n else continue)
 
 { ----------------------------------------------------------------------- notes }
 
 procedure note(var c: Converter, kind: String, n: G4Node, what: String)
-    let where := "{baseName(c.path)}:{pos(n).line}"
+    let where := "{name(c.file)}:{pos(n).line}"
     let shown := replace(replace(what, target: "\t", replacement: " "), target: "\n", replacement: " ")
     let short := if byteLength(shown) > 80 then "{slice(shown, 0, 80)}..." else shown
     add(var c.notes, "{kind}\t{where}\t{short}")
@@ -114,11 +126,11 @@ function modeNumber(var c: Converter, name: String): Integer
 { Converts the items of `f` in order: its rules, modes, tokens and options. Imported
   grammars come after, for the rules `f` doesn't define. }
 function convertFile(var c: Converter, f: G4File): Result[Done, String]
-    if f.path in c.loaded then
+    if f.file in c.loaded then
         return Ok(Done)
-    add(var c.loaded, f.path)
-    let outer := c.path
-    c.path := f.path
+    add(var c.loaded, f.file)
+    let outer := c.file
+    c.file := f.file
     c.mode := modeNumber(var c, DefaultMode)
     var vocab := ""
     var imports: List[String] := []
@@ -147,12 +159,12 @@ function convertFile(var c: Converter, f: G4File): Result[Done, String]
             else:
                 pass
     if vocab <> "" then
-        let lexer := try load(joinPath(dirName(f.path), "{vocab}.g4"))
+        let lexer := try load(resolved(parent(f.file), rest: "{vocab}.g4"))
         try convertFile(var c, lexer)
     for name in imports do
-        let imported := try load(joinPath(dirName(f.path), "{name}.g4"))
+        let imported := try load(resolved(parent(f.file), rest: "{name}.g4"))
         try convertFile(var c, imported)
-    c.path := outer
+    c.file := outer
     return Ok(Done)
 
 { ----------------------------------------------------------------------- rules }
@@ -182,7 +194,8 @@ procedure convertRule(var c: Converter, n: G4Node)
     let head := if isFragment then "fragment {name}" else name
     let rule := "{head} : {join(alternatives, separator: "\n    | ")} ;"
     if isLexer then
-        add(var c.lexerRules, rule)
+        let converted := LexerRule(name: name, text: rule, node: n, isFragment: isFragment, mode: c.mode, file: c.file)
+        add(var c.lexerRules, converted)
         if not isFragment and c.modes[c.mode].name <> DefaultMode then
             add(var c.modes[c.mode].rules, name)
     else
@@ -221,6 +234,9 @@ function alternativeText(var c: Converter, a: G4Node, rule: String, isLexer: Boo
         for command in commands do
             if commandText(var c, command, rule: rule) is Some(t) then
                 add(var kept, t)
+        if "more" in kept and length(kept) > 1 then
+            note(var c, "command", commands[0], what: "{join(kept, separator: ", ")}, as more")
+            kept := ["more"]
         if length(kept) > 0 then
             result := "{result} -> {join(kept, separator: ", ")}"
     _ := isOuter
@@ -318,6 +334,8 @@ function commandText(var c: Converter, n: G4Node, rule: String): Option[String]
             return Some("channel(HIDDEN)")
         "type":
             return Some("type({argument})")
+        "more":
+            return Some("more")
         "pushMode":
             addChange(var c, n, rule: rule, change: "on {rule} -> push {modeName(argument)}")
             return None
@@ -442,6 +460,222 @@ function isUpper(name: String): Boolean
     let first := slice(name, 0, 1)
     return upperCase(first) = first and lowerCase(first) <> first
 
+{ ----------------------------------------------------------------------- recursion (issue 41) }
+
+{ Lindeboom refuses a lexer rule that refers to itself. Recursion that is only a loop
+  becomes a loop; a comment that nests becomes modes and `more`; `'=' X '=' | B`, which
+  counts, is written out to `CountedLevels` levels. Other recursion stays, and the check
+  reports it. }
+
+const
+    CountedLevels = 5
+
+function refersTo(n: G4Node, name: String): Boolean
+    if n.kind = G4NodeKind.TokenRef and text(tokensOf(n, G4TokenKind.TOKEN_REF)[0]) = name then
+        return true
+    return any(iter(n.sons), x => refersTo(x, name))
+
+{ The elements of an alternative, or None if it has predicates or actions. }
+function elementsOf(a: G4Node): Option[List[G4Node]]
+    var result: List[G4Node] := []
+    for x in a.sons do
+        case x.kind of
+            Labeled, Plain: add(var result, x)
+            Predicate, Action: return None
+            else: pass
+    return Some(result)
+
+function atomIn(e: G4Node): G4Node
+    for x in e.sons do
+        if isAtom(x.kind) then
+            return x
+    return e
+
+function suffixIn(e: G4Node): String
+    for x in e.sons do
+        if x.kind = G4NodeKind.Suffix then
+            return text(x)
+    return ""
+
+{ Whether `e` is the rule `name`, without a label or suffix other than `allowed`. }
+function isSelf(e: G4Node, name: String, allowed: List[String]): Boolean
+    let a := atomIn(e)
+    let isRef := a.kind = G4NodeKind.TokenRef and text(tokensOf(a, G4TokenKind.TOKEN_REF)[0]) = name
+    return e.kind = G4NodeKind.Plain and isRef and suffixIn(e) in allowed
+
+function textOfElements(var c: Converter, es: List[G4Node]): String
+    var isRight := false
+    return join(for e in es do elementText(var c, e, var isRight, isLexer: true).get(), separator: " ")
+
+function choice(parts: List[String]): String
+    return if length(parts) = 1 then parts[0] else "({join(parts, separator: " | ")})"
+
+function commandsOf(a: G4Node): List[G4Node]
+    return sonsOf(a, G4NodeKind.Command)
+
+{ `X : P1 X | P2 X? | B` as `(P1 | P2)* (P2 | B)`, and `X : A (Q X)*` as `A (Q A)*`. }
+function asLoop(c: Converter, r: LexerRule): Option[String]
+    let alternatives := sonsOf(r.node, G4NodeKind.Alternative)
+    var prefixes: List[String] := []
+    var bases: List[String] := []
+    for a in alternatives do
+        let es := try elementsOf(a)
+        if length(commandsOf(a)) > 0 or length(es) = 0 then
+            return None
+        if not refersTo(a, r.name) then
+            add(var bases, textOfElements(var c, es))
+            continue
+        let last := es[length(es) - 1]
+        let rest := collect(take(iter(es), length(es) - 1))
+        if length(rest) = 0 or any(iter(rest), e => refersTo(e, r.name)) then
+            return None
+        let head := textOfElements(var c, rest)
+        if isSelf(last, r.name, allowed: ["", "?"]) then
+            add(var prefixes, head)
+            if suffixIn(last) = "?" then
+                add(var bases, head)
+        else if length(alternatives) = 1 and atomIn(last).kind = G4NodeKind.Block and suffixIn(last) = "*" then
+            let inner := sonsOf(atomIn(last), G4NodeKind.Alternative)
+            if length(inner) <> 1 then
+                return None
+            let qs := try elementsOf(inner[0])
+            if length(qs) < 2 or not isSelf(qs[length(qs) - 1], r.name, allowed: [""]) then
+                return None
+            let q := collect(take(iter(qs), length(qs) - 1))
+            if any(iter(q), e => refersTo(e, r.name)) then
+                return None
+            return Some("{head} ({textOfElements(var c, q)} {head})*")
+        else
+            return None
+    if length(bases) = 0 or length(prefixes) = 0 then
+        return None
+    return Some("({join(prefixes, separator: " | ")})* {choice(bases)}")
+
+{ `X : P X S | B`, written out as `B | P B S | P P B S S | ...`. }
+function asCounted(c: Converter, r: LexerRule): Option[String]
+    let alternatives := sonsOf(r.node, G4NodeKind.Alternative)
+    if length(alternatives) <> 2 then
+        return None
+    var p := ""
+    var q := ""
+    var b := ""
+    for a in alternatives do
+        let es := try elementsOf(a)
+        if length(commandsOf(a)) > 0 then
+            return None
+        if not refersTo(a, r.name) then
+            b := textOfElements(var c, es)
+        else if length(es) = 3 and isSelf(es[1], r.name, allowed: [""]) and not refersTo(es[0], r.name) and not refersTo(es[2], r.name) then
+            p := textOfElements(var c, [es[0]])
+            q := textOfElements(var c, [es[2]])
+        else
+            return None
+    if p = "" or b = "" then
+        return None
+    var levels := [b]
+    var before := ""
+    var after := ""
+    for depth := 1 to CountedLevels do
+        before := "{before}{p} "
+        after := "{after} {q}"
+        add(var levels, "{before}{b}{after}")
+    return Some(join(levels, separator: "\n    | "))
+
+{ Whether `e` is a literal or a token without a suffix, as the ends of a comment are. }
+function isPlainEnd(e: G4Node): Boolean
+    let kind := atomIn(e).kind
+    return e.kind = G4NodeKind.Plain and suffixIn(e) = "" and (kind = G4NodeKind.Literal or kind = G4NodeKind.TokenRef)
+
+{ `X : open (X | B1 | B2)*? close -> commands`, a comment that nests, as modes: `more`
+  makes the whole comment one token, which the closing rule names `X`. }
+function asModes(var c: Converter, i: Integer): Boolean
+    let r := c.lexerRules[i]
+    var scratch := c
+    let alternatives := sonsOf(r.node, G4NodeKind.Alternative)
+    if r.isFragment or length(alternatives) <> 1 then
+        return false
+    let a := alternatives[0]
+    let es := elementsOf(a).getOr([])
+    if length(es) <> 3 or not isPlainEnd(es[0]) or not isPlainEnd(es[2]) then
+        return false
+    let loop := es[1]
+    if atomIn(loop).kind <> G4NodeKind.Block or not startsWith(suffixIn(loop), prefix: "*") then
+        return false
+    let open := textOfElements(var scratch, [es[0]])
+    let close := textOfElements(var scratch, [es[2]])
+    if open = close then
+        return false
+    var bodies: List[String] := []
+    var hasSelf := false
+    for x in sonsOf(atomIn(loop), G4NodeKind.Alternative) do
+        let xs := elementsOf(x).getOr([])
+        if length(xs) = 1 and isSelf(xs[0], r.name, allowed: [""]) then
+            hasSelf := true
+        else if refersTo(x, r.name) or length(xs) = 0 then
+            return false
+        else
+            add(var bodies, textOfElements(var scratch, xs))
+    if not hasSelf or length(bodies) = 0 then
+        return false
+    for other in c.lexerRules do
+        if other.name <> r.name and refersTo(other.node, r.name) then
+            return false
+    for m in c.modes do
+        for change in m.changes do
+            if startsWith(change, prefix: "on {r.name} ->") then
+                return false
+    var commands: List[String] := []
+    for command in commandsOf(a) do
+        if commandText(var scratch, command, rule: r.name) is Some(t) then
+            add(var commands, t)
+    let tail := if length(commands) > 0 then " -> {join(commands, separator: ", ")}" else ""
+    let opening := "{r.name}_OPEN"
+    let inner := "{r.name}_INNER"
+    let innerClose := "{r.name}_INNER_CLOSE"
+    let body := "{r.name}_TEXT"
+    let nest := "Nest_{r.name}"
+    let deeper := "Inner_{r.name}"
+    { the opening is a token of its own now, shorter than the comment was: first, it at
+      least wins over rules that match as much }
+    add(var c.firstRules, "{opening} : {open} -> more ;")
+    c.lexerRules[i].text := join(
+        [
+            "{inner} : {open} -> more ;",
+            "{innerClose} : {close} -> more ;",
+            "{body} : {choice(bodies)} -> more ;",
+            "{r.name} : {close}{tail} ;",
+        ],
+        separator: "\n",
+    )
+    let outer := r.mode
+    c.modes[outer].rules := for x in c.modes[outer].rules do if x = r.name then opening else x
+    add(var c.modes[outer].changes, "on {opening} -> push {nest}")
+    let n := modeNumber(var c, nest)
+    c.modes[n].rules := [inner, r.name, body]
+    c.modes[n].changes := ["on {inner} -> push {deeper}", "on {r.name} -> pop"]
+    let d := modeNumber(var c, deeper)
+    c.modes[d].rules := [inner, innerClose, body]
+    c.modes[d].changes := ["on {inner} -> push {deeper}", "on {innerClose} -> pop"]
+    return true
+
+procedure rewriteRecursion(var c: Converter)
+    for i := 0 to length(c.lexerRules) - 1 do
+        let r := c.lexerRules[i]
+        if not refersTo(r.node, r.name) then
+            continue
+        let outer := c.file
+        c.file := r.file
+        let head := if r.isFragment then "fragment {r.name}" else r.name
+        if asLoop(c, r) is Some(body) then
+            c.lexerRules[i].text := "{head} : {body} ;"
+            note(var c, "recursion-as-loop", r.node, what: r.name)
+        else if asModes(var c, i) then
+            note(var c, "recursion-as-modes", r.node, what: r.name)
+        else if asCounted(c, r) is Some(body) then
+            c.lexerRules[i].text := "{head} : {body} ;"
+            note(var c, "recursion-counted", r.node, what: "{r.name}, to {CountedLevels} levels")
+        c.file := outer
+
 { ----------------------------------------------------------------------- the grammar }
 
 function grammarText(c: Converter, name: String): String
@@ -459,6 +693,11 @@ function grammarText(c: Converter, name: String): String
                 add(var items, "rules {join(m.rules, separator: " ")};")
             for change in m.changes do
                 add(var items, "{change};")
+            { in ANTLR the input may end in any mode; in the modes of nesting it may not }
+            let isNesting := startsWith(m.name, prefix: "Nest_") or startsWith(m.name, prefix: "Inner_")
+            let isEntered := m.name <> DefaultMode or any(iter(c.modes), o => any(iter(o.changes), x => endsWith(x, suffix: "push {DefaultMode}")))
+            if not isNesting and isEntered then
+                add(var items, "on EOF -> pop;")
             if length(items) > 0 then
                 add(var lines, "  {m.name} : {join(items, separator: " ")}")
         add(var lines, "}")
@@ -466,19 +705,22 @@ function grammarText(c: Converter, name: String): String
     for r in c.parserRules do
         add(var lines, r)
         add(var lines, "")
-    for r in c.lexerRules do
+    for r in c.firstRules do
         add(var lines, r)
+        add(var lines, "")
+    for r in c.lexerRules do
+        add(var lines, r.text)
         add(var lines, "")
     return join(lines, separator: "\n")
 
 { The grammar to start from in `dir`: a combined one, else a parser grammar, else a
   lexer grammar. }
-function mainGrammar(dir: String, var notes: List[String]): Result[G4File, String]
+function mainGrammar(dir: Path, var notes: List[String]): Result[G4File, String]
     var combined: List[G4File] := []
     var parsers: List[G4File] := []
     var lexers: List[G4File] := []
     for name in try grammarFiles(dir) do
-        let f := try load(joinPath(dir, name))
+        let f := try load(resolved(dir, rest: name))
         case f.flavour of
             "": add(var combined, f)
             "parser": add(var parsers, f)
@@ -486,17 +728,18 @@ function mainGrammar(dir: String, var notes: List[String]): Result[G4File, Strin
     for group in [combined, parsers, lexers] do
         if length(group) > 0 then
             if length(group) > 1 then
-                add(var notes, "several-grammars\t{baseName(group[0].path)}:1\t{length(group)}")
+                add(var notes, "several-grammars\t{name(group[0].file)}:1\t{length(group)}")
             return Ok(group[0])
-    return Err("no grammar in {dir}")
+    return Err("no grammar in {toString(dir)}")
 
-function convert(dir: String, out: String): Result[Done, String]
+function convert(dir: Path, out: Path): Result[Done, String]
     var c := Converter(
         dir: dir,
-        path: "",
+        file: dir,
         notes: [],
         parserRules: [],
         lexerRules: [],
+        firstRules: [],
         defined: [],
         tokens: [],
         modes: [],
@@ -507,26 +750,27 @@ function convert(dir: String, out: String): Result[Done, String]
     )
     let main := try mainGrammar(dir, var c.notes)
     try convertFile(var c, main)
+    rewriteRecursion(var c)
     { lexer rules that a parser grammar uses without a lexer grammar: as many as the
       grammar has, only from the same directory }
     var name := main.name
     if main.flavour = "parser" and endsWith(name, suffix: "Parser") then
         name := slice(name, 0, byteLength(name) - 6)
     _ := makeDirs(out)
-    try writeText(joinPath(out, "{name}.ldb"), text: grammarText(c, name))
-    try writeText(joinPath(out, "notes.tsv"), text: join(for n in c.notes do "{n}\n", separator: ""))
+    try writeText(resolved(out, rest: "{name}.ldb"), text: grammarText(c, name))
+    try writeText(resolved(out, rest: "notes.tsv"), text: join(for n in c.notes do "{n}\n", separator: ""))
     writeln("{name}\t{c.firstParserRule}")
     return Ok(Done)
 
-function writeText(path: String, text: String): Result[Done, String]
-    let file := try create(path)
-    _ := try writeAll(file, text)
-    _ := try close(file)
+function writeText(file: Path, text: String): Result[Done, String]
+    let created := try create(file)
+    _ := try writeAll(created, text)
+    _ := try close(created)
     return Ok(Done)
 
 if length(args()) <> 2 then
     writelnErr("usage: Convert DIR OUT")
     halt(2)
-if convert(args()[0], out: args()[1]) is Err(message) then
+if convert(path(args()[0]), out: path(args()[1])) is Err(message) then
     writelnErr(message)
     halt(1)

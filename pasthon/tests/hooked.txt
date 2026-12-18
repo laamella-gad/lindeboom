@@ -1465,3 +1465,152 @@ s
 ├── ID "ab"
 ├── OTHER " "
 └── OTHER "c"
+
+===== comments that nest, closed and not
+----- grammar
+grammar T;
+modes {
+  DEFAULT : rules ID WS OPEN STRING; on OPEN -> push Comment; on STRING -> push Text;
+  Comment : rules INNER CLOSE TEXT; on INNER -> push Comment; on CLOSE -> pop;
+  Text    : rules QUOTE CHARS; on QUOTE -> pop;
+}
+s : (ID | STRING CHARS? QUOTE)* EOF ;
+ID     : [a-z]+ ;
+WS     : [ \n]+ -> skip ;
+OPEN   : '(*' -> skip ;
+INNER  : '(*' -> skip ;
+CLOSE  : '*)' -> skip ;
+TEXT   : (~[(*]+ | '(' | '*') -> channel(HIDDEN) ;
+STRING : '"' ;
+QUOTE  : '"' ;
+CHARS  : ~["]+ ;
+----- input
+a (* x ((* y **) z *) b
+----- output
+s
+├── ID "a"
+└── ID "b"
+----- input
+a (* x (* y *) b
+----- output
+input:1:3: error: '(*' is not closed before the end of the input
+1 error
+s
+└── ID "a"
+----- input
+a "b (* c
+----- output
+input:1:10: error: expected QUOTE but found end of input
+1 error
+s
+├── ID "a"
+├── STRING "\""
+├── CHARS "b (* c"
+└── error
+
+===== a mode the input may end in
+----- grammar
+grammar T;
+modes {
+  DEFAULT : rules ID WS OPEN; on OPEN -> push Comment; on EOF -> pop;
+  Comment : rules CLOSE TEXT; on CLOSE -> pop; on EOF -> pop;
+}
+s : ID* EOF ;
+ID    : [a-z]+ ;
+WS    : [ \n]+ -> skip ;
+OPEN  : '(*' -> skip ;
+CLOSE : '*)' -> skip ;
+TEXT  : (~[*]+ | '*') -> skip ;
+----- input
+a (* b
+----- output
+s
+└── ID "a"
+
+===== EOF in a mode, wrongly
+----- grammar
+grammar T;
+modes {
+  DEFAULT : rules ID WS OPEN; on OPEN -> push Comment;
+  Comment : rules CLOSE TEXT EOF; on CLOSE -> pop; on EOF -> push Comment;
+}
+s : ID* EOF ;
+ID    : [a-z]+ ;
+WS    : [ \n]+ -> skip ;
+OPEN  : '(*' -> skip ;
+CLOSE : '*)' -> skip ;
+TEXT  : (~[*]+ | '*') -> skip ;
+----- output
+T.ldb:4:30: error: 'EOF' is not a rule; write 'on EOF -> pop'
+T.ldb:4:52: error: 'on EOF' can only 'pop': the input ends there
+2 errors
+
+===== more: tokens of several matches
+----- grammar
+grammar T;
+modes {
+  DEFAULT : rules ID WS OPEN STRING; on OPEN -> push Comment; on STRING -> push Text;
+  Comment : rules INNER CLOSE TEXT; on INNER -> push Inner; on CLOSE -> pop;
+  Inner   : rules INNER INNER_CLOSE TEXT; on INNER -> push Inner; on INNER_CLOSE -> pop;
+  Text    : rules CHARS QUOTE; on QUOTE -> pop;
+}
+prog : (ID | STRING_END)* EOF ;
+ID          : [a-z]+ ;
+WS          : [ \n]+ -> skip ;
+OPEN        : '(*' -> more ;
+INNER       : '(*' -> more ;
+INNER_CLOSE : '*)' -> more ;
+CLOSE       : '*)' -> channel(HIDDEN) ;
+TEXT        : (~[(*]+ | '(' | '*') -> more ;
+STRING      : '"' -> more ;
+CHARS       : ~["]+ -> more ;
+QUOTE       : '"' -> type(STRING_END) ;
+tokens { STRING_END }
+----- input
+a (* x (* y *) z *) b "s t" c
+----- output
+prog
+├── ID "a"
+├── ID "b"
+├── STRING_END "\"s t\""
+└── ID "c"
+----- input
+a (* x (* y *) b
+----- output
+input:1:3: error: '(*' is not closed before the end of the input
+1 error
+prog
+└── ID "a"
+----- input
+a "b c
+----- output
+input:1:3: error: '"' is not closed before the end of the input
+1 error
+prog
+└── ID "a"
+
+===== more that the input ends in
+----- grammar
+grammar T;
+s : A* EOF ;
+A : 'a' ;
+B : 'b' -> more ;
+WS : ' '+ -> skip ;
+----- input
+aba b
+----- output
+input:1:5: error: the token that starts here is not finished before the end of the input
+1 error
+s
+├── A "a"
+└── A "ba"
+
+===== more with another command
+----- grammar
+grammar T;
+s : A* EOF ;
+A : 'a' ;
+C : 'c' -> more, skip ;
+----- output
+T.ldb:4:12: error: lexer command 'more' goes with no other command: the rule that ends the token says what it becomes
+1 error

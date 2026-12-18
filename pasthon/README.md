@@ -145,6 +145,46 @@ that takes the rules of `DEFAULT` can name one of them in an `on` and keep it.
 `examples/minijs` has template literals, and `examples/pasthon` strings with
 placeholders, text blocks and comments that nest.
 
+When the input ends in a mode that a skipped or hidden token entered, such as a comment
+that is never closed, the parser can't see that, so the lexer reports it: `'(*' is not
+closed before the end of the input`, where the `(*` is. A mode that the input may end in
+says so with `on EOF -> pop`, `DEFAULT` too when a mode pushes it. When the parser sees the token that entered the mode, the
+parser reports what is missing instead.
+
+Modes also give comments that nest, which a lexer rule can't do by referring to itself:
+
+```antlr
+modes {
+  DEFAULT : rules ID WS OPEN; on OPEN -> push Comment;
+  Comment : rules INNER CLOSE TEXT; on INNER -> push Comment; on CLOSE -> pop;
+}
+OPEN  : '(*' -> skip ;
+INNER : '(*' -> skip ;
+CLOSE : '*)' -> skip ;
+TEXT  : (~[(*]+ | '(' | '*') -> skip ;
+```
+
+The lexer command `more` makes such a comment, or a string, one token: the text a
+rule with `more` matches becomes the start of the token the next match makes, and the
+rule that makes that token says what it is. Here a whole comment, nested ones included,
+is one hidden token:
+
+```antlr
+modes {
+  DEFAULT : rules ID WS OPEN; on OPEN -> push Comment;
+  Comment : rules INNER CLOSE TEXT; on INNER -> push Inner; on CLOSE -> pop;
+  Inner   : rules INNER INNER_CLOSE TEXT; on INNER -> push Inner; on INNER_CLOSE -> pop;
+}
+OPEN        : '(*' -> more ;
+INNER       : '(*' -> more ;
+INNER_CLOSE : '*)' -> more ;
+CLOSE       : '*)' -> channel(HIDDEN) ;
+TEXT        : (~[(*]+ | '(' | '*') -> more ;
+```
+
+`more` goes with no other command. Input that ends before such a token is finished is
+an error where it starts.
+
 ## Island grammars
 
 An island grammar describes only the parts of a text it is about, the islands, and lets
@@ -302,7 +342,9 @@ version's, as the recorded cases check. Where they differ:
 - Text that isn't valid UTF-8 is shown with U+FFFD in messages and `text(n)`; the
   byte offsets are those of the input.
 - `reworded` stands for the `formatter` argument.
-- The modes, hooks, `restartsLine` and `hidden` above are new.
+- The modes, hooks, `restartsLine` and `hidden` above are new, and so is the lexer
+  command `more`, so the message for an unknown command names it too. A lexer rule
+  that refers to itself is still an error, and its message points to modes.
 - A lexer rule that loses every one-character input to an earlier catch-all such as
   `.` gets a warning.
 

@@ -10,6 +10,8 @@ type
         export kinds: KindSet
         { What some of them do to the mode, as in `LexerTables.changes`. }
         export changes: Map[Integer, Integer]
+        { The input may end in it: it or a mode it names in `rules` has `on EOF -> pop`. }
+        export mayEnd: Boolean
 
 const
     { The mode where the lexer starts, and the number of it. }
@@ -45,7 +47,21 @@ procedure addIncluded(g: Grammar, name: String, var found: List[String])
                     add(var found, t.name)
                     addIncluded(g, t.name, var found)
 
+{ Whether `t` is the end of the input, as in `on EOF -> pop`. }
+export function isEndOfInput(t: ModeToken): Boolean
+    return not t.isLiteral and t.name = "EOF"
+
+{ Whether mode `name` itself says that the input may end in it. }
+function allowsEnd(g: Grammar, name: String): Boolean
+    if modeNamed(g, name) is Some(m) then
+        for item in m.items do
+            if item.isTransition and any(iter(item.tokens), t => isEndOfInput(t)) then
+                return true
+    return false
+
 function kindOf(v: TokenVocabulary, t: ModeToken): Option[Integer]
+    if isEndOfInput(t) then
+        return None
     return if t.isLiteral then get(v.byLiteral, t.name) else get(v.byName, t.name)
 
 { The kinds that mode `name` names itself; with `onlyRules`, not those of its `on`. }
@@ -106,5 +122,6 @@ export function modeContents(g: Grammar, v: TokenVocabulary): List[ModeContent]
             include(var kinds, other: ownKinds(g, v, included[i], onlyRules: false))
             addChanges(g, v, included[i], var changes)
         addChanges(g, v, name, var changes)
-        add(var result, ModeContent(kinds: kinds, changes: changes))
+        let mayEnd := allowsEnd(g, name) or any(iter(included), m => allowsEnd(g, m))
+        add(var result, ModeContent(kinds: kinds, changes: changes, mayEnd: mayEnd))
     return result

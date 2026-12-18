@@ -205,6 +205,8 @@ procedure addLexerAlternative(
         case command.kind of
             Skip:
                 action := TokenAction.Skip
+            More:
+                action := TokenAction.More
             Channel:
                 if action <> TokenAction.Skip then
                     action := TokenAction.Hide
@@ -274,5 +276,5 @@ export function lexerNfa(g: Grammar, v: TokenVocabulary): LexerNfa
                 if ((bits shr i) and 1) = 1 then
                     add(var failing, predicates[i])
             add(var starts, addMode(var b, v, mode, failing))
-        add(var b.nfa.modes, LexerMode(predicates: predicates, starts: starts))
+        add(var b.nfa.modes, LexerMode(predicates: predicates, starts: starts, mayEnd: mode.mayEnd))
     return b.nfa

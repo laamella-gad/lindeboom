@@ -214,6 +214,10 @@ procedure checkCommands(var c: Checker, r: Rule, a: Alternative)
             error(var c.d, command.pos, message: message)
         if command.kind = LexerCommandKind.TokenType and not isTokenName(c, name) then
             error(var c.d, command.pos, message: "undefined token '{name}' in 'type()'")
+        if command.kind = LexerCommandKind.More and length(a.commands) > 1 then
+            let decides := "the rule that ends the token says what it becomes"
+            let message := "lexer command 'more' goes with no other command: {decides}"
+            error(var c.d, command.pos, message: message)
 
 procedure checkRules(var c: Checker)
     for r in c.g.rules do
@@ -248,7 +252,8 @@ procedure visitLexerRule(var c: Checker, i: Integer, var visits: List[Visit])
                 if isLexerRule(c, name) then
                     let k := c.rules[name]
                     if visits[k] = Visit.OnPath then
-                        error(var c.d, e.pos, message: "lexer rule '{name}' refers to itself")
+                        let message := "lexer rule '{name}' refers to itself; modes can nest instead"
+                        error(var c.d, e.pos, message: message)
                     else if visits[k] = Visit.New then
                         visitLexerRule(var c, k, var visits)
     visits[i] := Visit.Done
@@ -398,6 +403,8 @@ function usedLiterals(g: Grammar): Set[String]
 
 { What is wrong with `t` in a mode, or "". }
 function modeTokenProblem(c: Checker, t: ModeToken, isTransition: Boolean): String
+    if isEndOfInput(t) then
+        return if isTransition then "" else "'EOF' is not a rule; write 'on EOF -> pop'"
     if t.isLiteral then
         if t.name in usedLiterals(c.g) then
             return ""
@@ -425,7 +432,10 @@ procedure checkMode(var c: Checker, m: Mode)
                 if key in changing then
                     error(var c.d, t.pos, message: "mode '{m.name}' has two 'on's for {key}")
                 add(var changing, key)
-        if item.isTransition and item.target = "" and m.name = DefaultMode then
+        let endsInput := any(iter(item.tokens), t => isEndOfInput(t))
+        if item.isTransition and endsInput and item.target <> "" then
+            error(var c.d, item.pos, message: "'on EOF' can only 'pop': the input ends there")
+        if item.isTransition and item.target = "" and m.name = DefaultMode and not endsInput then
             let message := "'pop' in mode '{DefaultMode}', which has no mode to go back to"
             error(var c.d, item.pos, message: message)
         if item.target <> "" and not (item.target in modeNames(c.g)) then

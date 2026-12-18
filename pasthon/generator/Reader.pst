@@ -355,9 +355,10 @@ procedure readCommand(var s: State, n: LdbNode, var a: Alternative)
         argument := text(x)
     var kind := LexerCommandKind.Skip
     case command of
-        "skip":
+        "skip", "more":
+            kind := if command = "more" then LexerCommandKind.More else LexerCommandKind.Skip
             if argument <> "" then
-                error(var s.d, at, message: "lexer command 'skip' takes no argument")
+                error(var s.d, at, message: "lexer command '{command}' takes no argument")
         "channel", "type":
             kind := if command = "type" then LexerCommandKind.TokenType else LexerCommandKind.Channel
             if argument = "" then
@@ -365,7 +366,7 @@ procedure readCommand(var s: State, n: LdbNode, var a: Alternative)
                 let message := "lexer command '{command}' needs an argument, {example}"
                 error(var s.d, at, message: message)
         else:
-            let message := "unknown lexer command '{command}' (expected skip, channel or type)"
+            let message := "unknown lexer command '{command}' (expected skip, more, channel or type)"
             error(var s.d, at, message: message)
             return
     add(var a.commands, LexerCommand(pos: at, kind: kind, argument: argument))

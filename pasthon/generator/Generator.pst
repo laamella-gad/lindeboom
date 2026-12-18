@@ -283,7 +283,8 @@ export function lexerUnit(
     line(var lines, 2, text: "modes: [")
     for m in tables.modes do
         let start := "LexerMode(predicates: {numberList(m.predicates)}, starts: "
-        line(var lines, 3, text: "{start}{numberList(m.starts)}),")
+        let mayEnd := if m.mayEnd then ", mayEnd: true" else ""
+        line(var lines, 3, text: "{start}{numberList(m.starts)}{mayEnd}),")
     line(var lines, 2, text: "],")
     if length(tables.changes) > 0 then
         line(var lines, 2, text: "changes: Changes,")
