@@ -223,7 +223,7 @@ procedure readCommands(var s: Session)
     while true do
         if interactive then
             write(if pending = "" then "miniML> " else "      > ")
-        if readln() is Some(line) then
+        if getOr(readln(), default: None) is Some(line) then
             pending := "{pending}{line}\n"
             if find(pending, sub: ";;") is Some(_) then
                 execute(var s, pending, fileName: "stdin")

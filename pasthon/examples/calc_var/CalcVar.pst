@@ -69,7 +69,7 @@ var variables: Variables := [:]
 while true do
     if interactive then
         write("calc_var> ")
-    if readln() is Some(line) then
+    if getOr(readln(), default: None) is Some(line) then
         if trim(line) <> "" then
             execute(var variables, line)
     else
