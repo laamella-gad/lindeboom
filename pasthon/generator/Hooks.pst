@@ -55,7 +55,7 @@ export function hasHooks(g: Grammar): Boolean
   `initialLexerState()`; and whether it has `restartsLine`. Their headings are found as
   `pst fmt` writes them, at the start of a line. }
 export function withHooksUnit(g: Grammar, text: String): Grammar
-    for l in lines(text) do
+    for l in toLines(text) do
         if startsWith(l, prefix: "export function initialState(): ") then
             g.parserState := typeAfter(l)
         else if startsWith(l, prefix: "export function initialLexerState(): ") then

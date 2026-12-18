@@ -20,7 +20,7 @@ const
 
 function load(rules: String): Loaded
     var d := diagnostics("test.ldb")
-    let g := readGrammar(bytes("grammar T;\n{rules}{LexerRules}"), var d).get()
+    let g := readGrammar(toBytes("grammar T;\n{rules}{LexerRules}"), var d).value()
     checkGrammar(g, var d)
     let v := vocabulary(g)
     let tables := lexerTables(g, v, var d)
@@ -34,7 +34,7 @@ function parse(
     cache: ref PredictionCache := predictionCache(),
 ): ParseResult[PlainNode]
     var d := diagnostics("input")
-    let source := bytes(input)
+    let source := toBytes(input)
     return interpret(l.a, tokenize(l.tables, source, var d), source, 0, d, cache)
 
 { The prediction work of parsing each of `inputs` in turn with one cache. }
@@ -113,7 +113,7 @@ test "a syntax error is kept as data"
     let l := load("s : a ';' ;\na : '(' INT? ')' ;")
     let d := parse(l, "( x ;").diagnostics
     assert errorCount(d) = 1
-    let e := sorted(d)[0].syntax.get()
+    let e := sorted(d)[0].syntax.value()
     assert e.hasToken and e.pos = SourcePos(line: 1, column: 3) and e.text = "x"
     assert e.message = "expected ')' or INT but found ID 'x'"
     assert e.rules = ["s", "a"]
@@ -121,7 +121,7 @@ test "a syntax error is kept as data"
     assert e.found = kindNumber(l, "ID")
 
     let lexed := sorted(parse(load("s : ID ;"), "x $").diagnostics)[0]
-    assert not lexed.syntax.get().hasToken and lexed.syntax.get().text = "$"
+    assert not lexed.syntax.value().hasToken and lexed.syntax.value().text = "$"
     assert lexed.message = "unexpected character '$'"
 
 function words(e: SyntaxError): String
@@ -137,11 +137,11 @@ test "tokens without a label are found by kind"
     let l := load("s : 'virtual'? name=ID ;")
     let kind := kindNumber(l, "'virtual'")
     let n := parse(l, "virtual x").tree
-    assert has(n, kind) and text(tokenSon(n, kind).get()) = "virtual"
-    assert text(son(n, 1).get()) = "x" and text(n) = "virtual x"
+    assert has(n, kind) and text(tokenSon(n, kind).value()) = "virtual"
+    assert text(son(n, 1).value()) = "x" and text(n) = "virtual x"
     assert pos(theSon(n, 1)) = SourcePos(line: 1, column: 9)
     let m := parse(l, "x").tree
-    assert not has(m, kind) and tokenSon(m, kind).isNone()
+    assert not has(m, kind) and tokenSon(m, kind) is None
 
 test "node kinds of rules and labels with one name are shared"
     let l := load("s : x # if | y # token ;\nx : ID ;\ny : t=INT ;\ntoken : ID ;")

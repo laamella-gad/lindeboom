@@ -147,7 +147,7 @@ export function tokenSon[K: Ordinal, L, T: Ordinal](
 
 { Whether a son of `n` is a token of `kind`, for flags such as `'virtual'?`. }
 export function has[K: Ordinal, L, T: Ordinal](n: ParseNode[K, L, T], kind: T): Boolean
-    return isSome(tokenSon(n, kind))
+    return tokenSon(n, kind) is Some(_)
 
 function firstToken[K: Ordinal, L, T](n: ParseNode[K, L, T]): Option[ParseNode[K, L, T]]
     if isToken(n) then
@@ -205,7 +205,7 @@ export function escaped(s: String): String
             34: "\\\""
             39: "\\'"
             92: "\\\\"
-            else: if code < 32 or code = 127 then "\\x{upperCase(hexText(code, digits: 2))}" else "{c}"
+            else: if code < 32 or code = 127 then "\\x{toUpperCase(toHex(code, digits: 2))}" else "{c}"
         add(var parts, part)
     add(var parts, "\"")
     return join(parts)
@@ -443,7 +443,7 @@ procedure report[K, L, T](var p: Parser[K, L, T])
             message: message,
             hasToken: true,
             found: found.kind,
-            text: fromBytes(content),
+            text: ofBytes(content),
             expected: expected,
             rules: for r in p.rules do p.tables.ruleNames[r],
         )

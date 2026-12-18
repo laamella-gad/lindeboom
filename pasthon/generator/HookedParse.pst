@@ -16,7 +16,7 @@ const
 
 { The file with the hooks of `g`, whose own file is at `grammarPath`. }
 export function hooksPath(g: Grammar, grammarPath: Path): Path
-    return resolved(parent(grammarPath), rest: "{hooksUnit(g)}.pst")
+    return resolve(parent(grammarPath), rest: "{hooksUnit(g)}.pst")
 
 { What is missing in the hooks unit of `g`, as lines with a `severity` and the place in the
   grammar. Only the
@@ -28,11 +28,11 @@ export function hookProblems(g: Grammar, grammarPath: Path, severity: String): L
     var text := ""
     let unitPath := hooksPath(g, grammarPath)
     if readBytes(unitPath) is Ok(source) then
-        text := fromBytes(source)
+        text := ofBytes(source)
     var problems: List[String] := []
     for x in hookHeadings(g) do
-        let start := "export {slice(x.second, 0, getOr(find(x.second, sub: "("), default: 0))}"
-        if isNone(find(text, sub: "{start}(")) then
+        let start := "export {slice(x.second, 0, getOr(find(x.second, part: "("), default: 0))}"
+        if find(text, part: "{start}(") is None then
             let place := "{toString(grammarPath)}:{x.first.pos.line}:{x.first.pos.column}"
             add(var problems, "{place}: {severity}: {toString(unitPath)} needs `export {x.second}`")
     return problems
@@ -72,7 +72,7 @@ function wordAt(cs: List[Char], at: Integer): String
   itself comes `from` there, and a relative path becomes absolute. Units called in
   `elsewhere` are left alone. }
 export function relocated(text: String, dir: Path, elsewhere: List[String]): String
-    let cs := collect(chars(text))
+    let cs := collect(toChars(text))
     var parts: List[String] := []
     var i := 0
     var inClause := false
@@ -83,8 +83,8 @@ export function relocated(text: String, dir: Path, elsewhere: List[String]): Str
         let word := wordAt(cs, i)
         if inClause and cs[i] = '"' then
             let source := join(for k := i + 1 to after - 2 do "{cs[k]}")
-            let isPath := isNone(find(source, sub: "://")) and not isAbsolute(path(source))
-            let shown := if isPath then sourceText(normalized(resolved(dir, rest: source))) else source
+            let isPath := find(source, part: "://") is None and not isAbsolute(path(source))
+            let shown := if isPath then sourceText(normalize(resolve(dir, rest: source))) else source
             add(var parts, "\"{shown}\"")
             i := after
         else if after > i then
@@ -113,7 +113,7 @@ export function relocated(text: String, dir: Path, elsewhere: List[String]): Str
         else
             let ends := cs[i] = ',' or cs[i] = ')' or (cs[i] = '\n' and depth = 0)
             if inClause and ends then
-                if name <> "" and not (name in elsewhere) and isFile(resolved(dir, rest: "{name}.pst")) then
+                if name <> "" and not (name in elsewhere) and isFile(resolve(dir, rest: "{name}.pst")) then
                     add(var parts, " from \"{sourceText(dir)}\"")
                 name := ""
             if cs[i] = '(' then
@@ -147,10 +147,10 @@ function driver(a: GrammarAnalysis, runtimeDir: String): String
 
         function report(d: Diagnostics): Integer
             for x in sorted(d) do
-                writelnErr(toString(x))
+                writelnError(toString(x))
             let count := errorCount(d)
             if count > 0 then
-                writelnErr(if count = 1 then "1 error" else "\{count} errors")
+                writelnError(if count = 1 then "1 error" else "\{count} errors")
             return if count > 0 then 1 else 0
 
         function show(r: ParseResult[{prefix}Node]): Integer
@@ -171,7 +171,7 @@ function driver(a: GrammarAnalysis, runtimeDir: String): String
 
         function main(): Integer
             let input := args()[2]
-            let source := readAllBytes(open(path(input)).get()).get()
+            let source := readAllBytes(open(path(input)).value()).value()
             case args()[0] of
         {join(arms, separator: "\n")}
                 else: return showTokens(source, input)
@@ -186,7 +186,7 @@ function compiler(): Result[Path, String]
     let separator := if HostIsWindows then ";" else ":"
     let executable := if HostIsWindows then "pst.exe" else "pst"
     for dir in split(getOr(env("PATH"), default: ""), separator: separator) do
-        let candidate := resolved(path(dir), rest: executable)
+        let candidate := resolve(path(dir), rest: executable)
         if isFile(candidate) then
             return Ok(candidate)
     let need := "this grammar has hooks, which need the Pasthon compiler"
@@ -198,11 +198,11 @@ function needAt(message: String, units: Map[String, String]): Option[String]
     { the compiler writes paths as the system does: with `\` on Windows }
     let plain := replace(message, target: "\\", replacement: "/")
     for name, text in units do
-        if find(plain, sub: "/{name}.pst:") is Some(at) then
+        if find(plain, part: "/{name}.pst:") is Some(at) then
             let place := slice(plain, at + byteLength(name) + 6, byteLength(plain))
             if parseInteger(split(place, separator: ":")[0]) is Ok(line) then
                 let before := trim(split(text, separator: "\n")[line - 2])
-                if isSome(find(before, sub: " needs `")) then
+                if find(before, part: " needs `") is Some(_) then
                     return Some(trim(join(split(
                         join(split(before, separator: "\{")),
                         separator: "}",
@@ -210,7 +210,7 @@ function needAt(message: String, units: Map[String, String]): Option[String]
     return None
 
 function readText(file: Path): Result[String, String]
-    return Ok(fromBytes(try readBytes(file)))
+    return Ok(ofBytes(try readBytes(file)))
 
 { The program that parses with the grammar at `grammarPath`, built if it isn't in the cache. }
 export function hookedParser(
@@ -251,26 +251,26 @@ export function hookedParser(
     for name, text in units do
         update(var hash, "{name}\n{text}\n")
     for name in RuntimeUnits do
-        update(var hash, try readText(resolved(runtimePath, rest: "Lindeboom{name}.pst")))
-    var names := try listDir(dir)
+        update(var hash, try readText(resolve(runtimePath, rest: "Lindeboom{name}.pst")))
+    var names := try listDirectory(dir)
     sort(var names)
     for name in names do
-        let file := resolved(dir, rest: name)
+        let file := resolve(dir, rest: name)
         if extension(file) = ".pst" and isFile(file) then
             update(var hash, "{name}\n{try readText(file)}")
-    let cached := resolved(try cacheDir("lindeboom"), rest: "{prefix}-{slice(toHex(digest(hash)), 0, 24)}")
-    let parser := resolved(cached, rest: if HostIsWindows then "parse.exe" else "parse")
-    if isFile(resolved(cached, rest: "built")) then
+    let cached := resolve(try cacheDirectory("lindeboom"), rest: "{prefix}-{slice(toHex(digest(hash)), 0, 24)}")
+    let parser := resolve(cached, rest: if HostIsWindows then "parse.exe" else "parse")
+    if isFile(resolve(cached, rest: "built")) then
         return Ok(parser)
 
-    _ := try makeDirs(cached)
+    _ := try makeDirectories(cached)
     for name, text in units do
-        _ := try writeFile(resolved(cached, rest: "{name}.pst"), text: text)
-    let log := resolved(cached, rest: "log")
-    let driverFile := toString(resolved(cached, rest: "Driver.pst"))
+        _ := try writeFile(resolve(cached, rest: "{name}.pst"), text: text)
+    let log := resolve(cached, rest: "log")
+    let driverFile := toString(resolve(cached, rest: "Driver.pst"))
     let status := try run(pst, ["build", driverFile, "-o", toString(parser)], output: Some(log))
     if status <> 0 then
-        let copied := toString(resolved(cached, rest: "{hooksUnit(a.g)}.pst"))
+        let copied := toString(resolve(cached, rest: "{hooksUnit(a.g)}.pst"))
         let parts := split(try readText(log), separator: copied)
         var messages := ["the parser with the hooks doesn't compile:"]
         for message in split(trim(join(parts, separator: toString(hooksFile))), separator: "\n") do
@@ -278,5 +278,5 @@ export function hookedParser(
             if needAt(message, units) is Some(need) then
                 add(var messages, need)
         return Err(join(messages, separator: "\n"))
-    _ := try writeFile(resolved(cached, rest: "built"), text: "")
+    _ := try writeFile(resolve(cached, rest: "built"), text: "")
     return Ok(parser)

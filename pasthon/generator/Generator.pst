@@ -45,7 +45,7 @@ export function stringLiteral(s: String): String
             '\n': "\\n"
             '\r': "\\r"
             '\t': "\\t"
-            else: if code < 32 or code = 127 then "\\u\{{hexText(code)}}" else "{c}"
+            else: if code < 32 or code = 127 then "\\u\{{toHex(code)}}" else "{c}"
         add(var parts, part)
     add(var parts, "\"")
     return join(parts)
@@ -508,7 +508,7 @@ procedure writeRule(var w: Writer, i: Integer)
     put(var w, 1, "var n := {start}")
     let precedence := if isExpression then ", precedence: level" else ""
     put(var w, 1, "enter(var p, {i}, returnState: returnState{precedence})")
-    put(var w, 1, "if isNone(body{name}(var p{w.stateArgument}, var n{level})) then")
+    put(var w, 1, "if body{name}(var p{w.stateArgument}, var n{level}) is None then")
     put(var w, 2, "recover(var p, var n)")
     put(var w, 1, "leave(var p)")
     put(var w, 1, "return n")
@@ -619,10 +619,10 @@ procedure writeEntries(var w: Writer)
             put(var w, 0, "")
             let parameters := "source: String{w.stateParameter}, {given}"
             put(var w, 0, "export function parse{name}({parameters}): {result}")
-            put(var w, 1, "return parse{name}(bytes(source), var state, fileName)")
+            put(var w, 1, "return parse{name}(toBytes(source), var state, fileName)")
             put(var w, 0, "")
         put(var w, 0, "export function parse{name}(source: String, {given}): {result}")
-        put(var w, 1, "return parse{name}(bytes(source), fileName)")
+        put(var w, 1, "return parse{name}(toBytes(source), fileName)")
         put(var w, 0, "")
 
 { The source of `<Name>Parser.pst`, for a grammar analyzed without errors. `runtimeDir` is

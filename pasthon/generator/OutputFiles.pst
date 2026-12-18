@@ -21,7 +21,7 @@ export function pathFrom(base: Path, target: Path): Result[Path, String]
     let here := try realPath(base)
     if take(iter(names(there)), 1).collect() <> take(iter(names(here)), 1).collect() then
         return Ok(there)
-    return Ok(relativeTo(there, base: here).get())
+    return Ok(relativeTo(there, base: here).value())
 
 { `p` as generated code names it in `uses ... from`: with `/` on every system, which the
   compiler takes on Windows too, so that the code builds wherever it goes. }
@@ -33,7 +33,7 @@ export function sourceText(p: Path): String
 { The directory of the runtime's units: next to the program, or in its repository. }
 export function ownRuntime(): Result[Path, String]
     let here := parent(programPath())
-    for dir in [resolved(here, rest: "runtime"), resolved(here, rest: "../pasthon/runtime")] do
-        if isDir(dir) then
+    for dir in [resolve(here, rest: "runtime"), resolve(here, rest: "../pasthon/runtime")] do
+        if isDirectory(dir) then
             return Ok(dir)
     return Err("cannot find the runtime next to the program; use --runtime")

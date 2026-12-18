@@ -11,7 +11,7 @@ uses (
 { The number that 4 hex digits from `start` on stand for. }
 function hexCode(literal: List[Char], start: Integer): Integer
     let digits := join(for i := start to start + 3 do "{literal[i]}")
-    return parseInteger(digits, base: 16).get()
+    return parseInteger(digits, base: 16).value()
 
 { The value of a JSON string literal, with its quotes. }
 function unescaped(literal: String): String
@@ -56,7 +56,7 @@ function jsonString(s: String): String
             '\n': "\\n"
             '\r': "\\r"
             '\t': "\\t"
-            else: if Integer(c) < 32 then "\\u{hexText(Integer(c), digits: 4)}" else "{c}"
+            else: if Integer(c) < 32 then "\\u{toHex(Integer(c), digits: 4)}" else "{c}"
         add(var parts, part)
     add(var parts, "\"")
     return join(parts)
@@ -89,9 +89,9 @@ procedure addPretty(var parts: List[String], n: JsonNode, indent: Integer)
         Number, True, False, Null, Token, Error: add(var parts, text(n))
 
 let input := if length(args()) > 0 then args()[0] else "/dev/stdin"
-let result := parseJson(readAll(open(path(input)).get()).get(), fileName: input)
+let result := parseJson(readAll(open(path(input)).value()).value(), fileName: input)
 for d in sorted(result.diagnostics) do
-    writelnErr(toString(d))
+    writelnError(toString(d))
 if hasErrors(result.diagnostics) then
     halt(1)
 var parts: List[String] := []

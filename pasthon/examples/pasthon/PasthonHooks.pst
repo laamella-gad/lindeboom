@@ -71,7 +71,7 @@ export function isMarker(lexer: Lexer): Boolean
     if lastToken(lexer) is Some(t) then
         if not isKind(t, PasthonTokenKind.NEWLINE) then
             return false
-    let opening := bytes("\{ end ")
+    let opening := toBytes("\{ end ")
     for i := 0 to length(opening) - 1 do
         if byteAt(lexer, lexer.stop + i) <> opening[i] then
             return false
@@ -79,7 +79,7 @@ export function isMarker(lexer: Lexer): Boolean
     var stop := start
     while isLetterOrDigit(Char(byteAt(lexer, stop))) do
         inc(var stop)
-    let word := fromBytes(for i := start to stop - 1 do lexer.source[i])
+    let word := ofBytes(for i := start to stop - 1 do lexer.source[i])
     if word in ["function", "procedure", "record", "trait"] then
         if byteAt(lexer, stop) = Byte(' ') and isLetter(Char(byteAt(lexer, stop + 1))) then
             inc(var stop)

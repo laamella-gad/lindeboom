@@ -167,7 +167,7 @@ function runRule(
     let hasLabels := a.rules[r].alternatives[0].label <> ""
     var n := if hasLabels then errorNode(p) else node(p, a.alternativeKinds[r][0])
     enter(var p, r, returnState: returnState, precedence: level)
-    if isNone(runBody(a, var p, var n, r, level: level)) then
+    if runBody(a, var p, var n, r, level: level) is None then
         recover(var p, var n)
     leave(var p)
     return n

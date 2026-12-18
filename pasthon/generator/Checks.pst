@@ -177,7 +177,7 @@ procedure checkHookNames(var c: Checker)
     for inLexer in [true, false] do
         let hooks := hooksOf(c.g, inLexer: inLexer)
         for hook in concat(hooks.predicates, hooks.actions) do
-            if isLexerName(hook.name) or find(hook.name, sub: "_") is Some(_) then
+            if isLexerName(hook.name) or find(hook.name, part: "_") is Some(_) then
                 let need := "must be written as a routine's, as in 'isTypeName'"
                 error(var c.d, hook.pos, message: "the name of hook '{hook.name}' {need}")
         for hook in hooks.actions do
@@ -497,7 +497,7 @@ export procedure checkGrammar(g: Grammar, var d: Diagnostics)
     checkEmpty(var c)
     checkUnused(var c)
     checkIndentation(var c)
-    if g.restartsLine and isNone(g.indentation) then
+    if g.restartsLine and g.indentation is None then
         let message := "'restartsLine' in the hooks unit does nothing without an 'indentation' block"
         warning(var c.d, g.pos, message: message)
     checkHookNames(var c)

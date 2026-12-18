@@ -217,7 +217,7 @@ export function withIndentation(
                 add(var result, marker(settings.dedent, t))
             add(var result, t)
         else
-            if depth > 0 and t.kind in settings.restarts and (isSome(dropped) or startsLine(source, t.start)) then
+            if depth > 0 and t.kind in settings.restarts and (dropped is Some(_) or startsLine(source, t.start)) then
                 let indent := indentAt(settings, source, start: t.start)
                 if indent.width <= levels[length(levels) - 1].width then
                     { the brackets were never closed; the line break can be part of a bad

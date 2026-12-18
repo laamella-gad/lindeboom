@@ -124,7 +124,7 @@ const
 function ruleFile(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.File)
     enter(var p, 0, returnState: returnState)
-    if isNone(bodyFile(var p, var state, var n)) then
+    if bodyFile(var p, var state, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -139,7 +139,7 @@ function bodyFile(var p: State, var state: Scopes, var n: MiniCNode): Option[Mat
 function ruleItem(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Item)
     enter(var p, 1, returnState: returnState)
-    if isNone(bodyItem(var p, var state, var n)) then
+    if bodyItem(var p, var state, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -156,7 +156,7 @@ function bodyItem(var p: State, var state: Scopes, var n: MiniCNode): Option[Mat
 function ruleFunction(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Function)
     enter(var p, 2, returnState: returnState)
-    if isNone(bodyFunction(var p, var state, var n)) then
+    if bodyFunction(var p, var state, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -184,7 +184,7 @@ function bodyFunction(var p: State, var state: Scopes, var n: MiniCNode): Option
 function ruleParameter(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Parameter)
     enter(var p, 3, returnState: returnState)
-    if isNone(bodyParameter(var p, var state, var n)) then
+    if bodyParameter(var p, var state, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -200,7 +200,7 @@ function bodyParameter(var p: State, var state: Scopes, var n: MiniCNode): Optio
 function ruleDeclaration(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := errorNode(p)
     enter(var p, 4, returnState: returnState)
-    if isNone(bodyDeclaration(var p, var state, var n)) then
+    if bodyDeclaration(var p, var state, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -230,7 +230,7 @@ function bodyDeclaration(var p: State, var state: Scopes, var n: MiniCNode): Opt
 function ruleVariable(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Variable)
     enter(var p, 5, returnState: returnState)
-    if isNone(bodyVariable(var p, var state, var n)) then
+    if bodyVariable(var p, var state, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -250,7 +250,7 @@ function bodyVariable(var p: State, var state: Scopes, var n: MiniCNode): Option
 function ruleDeclarator(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Declarator)
     enter(var p, 6, returnState: returnState)
-    if isNone(bodyDeclarator(var p, var state, var n)) then
+    if bodyDeclarator(var p, var state, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -272,7 +272,7 @@ function bodyDeclarator(var p: State, var state: Scopes, var n: MiniCNode): Opti
 function ruleType(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Type)
     enter(var p, 7, returnState: returnState)
-    if isNone(bodyType(var p, var state, var n)) then
+    if bodyType(var p, var state, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -295,7 +295,7 @@ function bodyType(var p: State, var state: Scopes, var n: MiniCNode): Option[Mat
 function ruleBlock(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := node(p, MiniCNodeKind.Block)
     enter(var p, 8, returnState: returnState)
-    if isNone(bodyBlock(var p, var state, var n)) then
+    if bodyBlock(var p, var state, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -315,7 +315,7 @@ function bodyBlock(var p: State, var state: Scopes, var n: MiniCNode): Option[Ma
 function ruleStatement(var p: State, var state: Scopes, returnState: Integer): MiniCNode
     var n := errorNode(p)
     enter(var p, 9, returnState: returnState)
-    if isNone(bodyStatement(var p, var state, var n)) then
+    if bodyStatement(var p, var state, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -371,7 +371,7 @@ function bodyStatement(var p: State, var state: Scopes, var n: MiniCNode): Optio
 function ruleExpr(var p: State, var state: Scopes, returnState, level: Integer): MiniCNode
     var n := errorNode(p)
     enter(var p, 10, returnState: returnState, precedence: level)
-    if isNone(bodyExpr(var p, var state, var n, level)) then
+    if bodyExpr(var p, var state, var n, level) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -461,10 +461,10 @@ export function parseFile(source: List[Byte], fileName: String := "input"): Pars
     return parseFile(source, var state, fileName)
 
 export function parseFile(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseFile(bytes(source), var state, fileName)
+    return parseFile(toBytes(source), var state, fileName)
 
 export function parseFile(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseFile(bytes(source), fileName)
+    return parseFile(toBytes(source), fileName)
 
 { Parses `source` with rule `item`. A `cache` from an earlier parse makes it
   faster. }
@@ -489,10 +489,10 @@ export function parseItem(source: List[Byte], fileName: String := "input"): Pars
     return parseItem(source, var state, fileName)
 
 export function parseItem(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseItem(bytes(source), var state, fileName)
+    return parseItem(toBytes(source), var state, fileName)
 
 export function parseItem(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseItem(bytes(source), fileName)
+    return parseItem(toBytes(source), fileName)
 
 { Parses `source` with rule `function`. A `cache` from an earlier parse makes it
   faster. }
@@ -517,10 +517,10 @@ export function parseFunction(source: List[Byte], fileName: String := "input"): 
     return parseFunction(source, var state, fileName)
 
 export function parseFunction(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseFunction(bytes(source), var state, fileName)
+    return parseFunction(toBytes(source), var state, fileName)
 
 export function parseFunction(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseFunction(bytes(source), fileName)
+    return parseFunction(toBytes(source), fileName)
 
 { Parses `source` with rule `parameter`. A `cache` from an earlier parse makes it
   faster. }
@@ -545,10 +545,10 @@ export function parseParameter(source: List[Byte], fileName: String := "input"):
     return parseParameter(source, var state, fileName)
 
 export function parseParameter(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseParameter(bytes(source), var state, fileName)
+    return parseParameter(toBytes(source), var state, fileName)
 
 export function parseParameter(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseParameter(bytes(source), fileName)
+    return parseParameter(toBytes(source), fileName)
 
 { Parses `source` with rule `declaration`. A `cache` from an earlier parse makes it
   faster. }
@@ -573,10 +573,10 @@ export function parseDeclaration(source: List[Byte], fileName: String := "input"
     return parseDeclaration(source, var state, fileName)
 
 export function parseDeclaration(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseDeclaration(bytes(source), var state, fileName)
+    return parseDeclaration(toBytes(source), var state, fileName)
 
 export function parseDeclaration(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseDeclaration(bytes(source), fileName)
+    return parseDeclaration(toBytes(source), fileName)
 
 { Parses `source` with rule `variable`. A `cache` from an earlier parse makes it
   faster. }
@@ -601,10 +601,10 @@ export function parseVariable(source: List[Byte], fileName: String := "input"): 
     return parseVariable(source, var state, fileName)
 
 export function parseVariable(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseVariable(bytes(source), var state, fileName)
+    return parseVariable(toBytes(source), var state, fileName)
 
 export function parseVariable(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseVariable(bytes(source), fileName)
+    return parseVariable(toBytes(source), fileName)
 
 { Parses `source` with rule `declarator`. A `cache` from an earlier parse makes it
   faster. }
@@ -629,10 +629,10 @@ export function parseDeclarator(source: List[Byte], fileName: String := "input")
     return parseDeclarator(source, var state, fileName)
 
 export function parseDeclarator(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseDeclarator(bytes(source), var state, fileName)
+    return parseDeclarator(toBytes(source), var state, fileName)
 
 export function parseDeclarator(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseDeclarator(bytes(source), fileName)
+    return parseDeclarator(toBytes(source), fileName)
 
 { Parses `source` with rule `type`. A `cache` from an earlier parse makes it
   faster. }
@@ -657,10 +657,10 @@ export function parseType(source: List[Byte], fileName: String := "input"): Pars
     return parseType(source, var state, fileName)
 
 export function parseType(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseType(bytes(source), var state, fileName)
+    return parseType(toBytes(source), var state, fileName)
 
 export function parseType(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseType(bytes(source), fileName)
+    return parseType(toBytes(source), fileName)
 
 { Parses `source` with rule `block`. A `cache` from an earlier parse makes it
   faster. }
@@ -685,10 +685,10 @@ export function parseBlock(source: List[Byte], fileName: String := "input"): Par
     return parseBlock(source, var state, fileName)
 
 export function parseBlock(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseBlock(bytes(source), var state, fileName)
+    return parseBlock(toBytes(source), var state, fileName)
 
 export function parseBlock(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseBlock(bytes(source), fileName)
+    return parseBlock(toBytes(source), fileName)
 
 { Parses `source` with rule `statement`. A `cache` from an earlier parse makes it
   faster. }
@@ -713,10 +713,10 @@ export function parseStatement(source: List[Byte], fileName: String := "input"):
     return parseStatement(source, var state, fileName)
 
 export function parseStatement(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseStatement(bytes(source), var state, fileName)
+    return parseStatement(toBytes(source), var state, fileName)
 
 export function parseStatement(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseStatement(bytes(source), fileName)
+    return parseStatement(toBytes(source), fileName)
 
 { Parses `source` with rule `expr`. A `cache` from an earlier parse makes it
   faster. }
@@ -741,10 +741,10 @@ export function parseExpr(source: List[Byte], fileName: String := "input"): Pars
     return parseExpr(source, var state, fileName)
 
 export function parseExpr(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseExpr(bytes(source), var state, fileName)
+    return parseExpr(toBytes(source), var state, fileName)
 
 export function parseExpr(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseExpr(bytes(source), fileName)
+    return parseExpr(toBytes(source), fileName)
 
 function allKinds(): TreeKinds[MiniCNodeKind, MiniCLabel, MiniCTokenKind]
     return TreeKinds(

@@ -48,7 +48,7 @@ const
 function ruleToplevel(var p: State, returnState: Integer): CalcVarNode
     var n := errorNode(p)
     enter(var p, 0, returnState: returnState)
-    if isNone(bodyToplevel(var p, var n)) then
+    if bodyToplevel(var p, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -71,7 +71,7 @@ function bodyToplevel(var p: State, var n: CalcVarNode): Option[Matched]
 function ruleExpression(var p: State, returnState, level: Integer): CalcVarNode
     var n := errorNode(p)
     enter(var p, 1, returnState: returnState, precedence: level)
-    if isNone(bodyExpression(var p, var n, level)) then
+    if bodyExpression(var p, var n, level) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -122,7 +122,7 @@ export function parseToplevel(
     return finished(var p, var tree, d)
 
 export function parseToplevel(source: String, fileName: String := "input"): ParseResult[CalcVarNode]
-    return parseToplevel(bytes(source), fileName)
+    return parseToplevel(toBytes(source), fileName)
 
 { Parses `source` with rule `expression`. A `cache` from an earlier parse makes it
   faster. }
@@ -140,7 +140,7 @@ export function parseExpression(
     return finished(var p, var tree, d)
 
 export function parseExpression(source: String, fileName: String := "input"): ParseResult[CalcVarNode]
-    return parseExpression(bytes(source), fileName)
+    return parseExpression(toBytes(source), fileName)
 
 function allKinds(): TreeKinds[CalcVarNodeKind, CalcVarLabel, CalcVarTokenKind]
     return TreeKinds(

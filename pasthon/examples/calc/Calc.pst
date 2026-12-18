@@ -31,7 +31,7 @@ function value(n: CalcNode): Real
                 total := applied(operators[i].token, total, value(xs[i + 1]))
             return total
         Num, Token, Error:
-            return parseReal(text(n)).get()
+            return parseReal(text(n)).value()
 
 let result := parseCalc(join(args(), separator: " "), fileName: "expression")
 for d in sorted(result.diagnostics) do

@@ -235,9 +235,7 @@ export function decodedNetwork(states, decisions, rules: List[Integer]): Network
     var at := 0
     var edgeLists: List[List[AtnEdge]] := []
     while at < length(states) do
-        var edges: List[AtnEdge] := []
-        for i := 1 to readNumber(states, var at) do
-            add(var edges, readEdge(states, var at))
+        let edges := for i := 1 to readNumber(states, var at) do readEdge(states, var at)
         add(var edgeLists, edges)
     at := 0
     var choices: List[AtnDecision] := []
@@ -783,7 +781,7 @@ function predictInContext(
         context := intern(s, [frame])
     let seed := seedOf(d, stack: context, precedence: precedence)
     var configs := closure(net, seed, local: false, s: s, failing: failing)
-    if length(configs) = 0 and isNone(withoutAlternative(d)) then
+    if length(configs) = 0 and withoutAlternative(d) is None then
         return NoAlternative(at: at, expected: kindSet())
     while true do
         let kind := tokens[at].kind

@@ -49,15 +49,15 @@ type
         a: Option[GrammarAnalysis]
 
 procedure complain(message: String)
-    writelnErr("lindeboom: {message}")
+    writelnError("lindeboom: {message}")
 
 { Prints `d`. The result is whether there were errors. }
 function reportAll(d: Diagnostics): Boolean
     for x in sorted(d) do
-        writelnErr(toString(x))
+        writelnError(toString(x))
     let count := errorCount(d)
     if count > 0 then
-        writelnErr(if count = 1 then "1 error" else "{count} errors")
+        writelnError(if count = 1 then "1 error" else "{count} errors")
     return count > 0
 
 { Reads, checks and analyzes a grammar, the parser rules only if `parser`. Reports what is
@@ -69,7 +69,7 @@ function load(grammarPath: Path, parser: Boolean): Result[Loaded, Integer]
         if readGrammar(text, var d) is Some(read) then
             var g := read
             if readBytes(hooksPath(g, grammarPath)) is Ok(hooks) then
-                g := withHooksUnit(g, text: fromBytes(hooks))
+                g := withHooksUnit(g, text: ofBytes(hooks))
             if not hasErrors(d) then
                 checkGrammar(g, var d)
             if not hasErrors(d) then
@@ -95,7 +95,7 @@ function check(grammarPath: Path): Result[Integer, Integer]
 
 function writeText(file: Path, text: String): Result[Integer, String]
     let written := writeFile(file, text)
-    if isErr(written) then
+    if written is Err(_) then
         return Err("cannot write '{toString(file)}'")
     writeln("wrote {toString(file)}")
     return written
@@ -103,12 +103,12 @@ function writeText(file: Path, text: String): Result[Integer, String]
 { Copies the runtime into `dir`. }
 function copyRuntime(dir: Path): Result[Integer, String]
     let source := try ownRuntime()
-    _ := try makeDirs(dir)
+    _ := try makeDirectories(dir)
     for name in RuntimeUnits do
         let fileName := "Lindeboom{name}.pst"
-        let file := try open(resolved(source, rest: fileName))
+        let file := try open(resolve(source, rest: fileName))
         { a copy is generated too: `pst fmt` formats the runtime here, not the copy }
-        _ := try writeText(resolved(dir, rest: fileName), text: "generated\n{try readAll(file)}")
+        _ := try writeText(resolve(dir, rest: fileName), text: "generated\n{try readAll(file)}")
     return Ok(0)
 
 { The directory of the grammar at `grammarPath`, where its hooks are, from `dir`, as the
@@ -124,12 +124,12 @@ function writeUnits(
     options: Options,
 ): Result[Integer, String]
     let dir := if options.outDir <> "" then path(options.outDir) else parent(grammarPath)
-    if isErr(makeDirs(dir)) or not isDir(dir) then
+    if makeDirectories(dir) is Err(_) or not isDirectory(dir) then
         return Err("cannot create '{toString(dir)}'")
     var runtimeDir := options.runtimeDir
     if options.standalone then
         runtimeDir := StandaloneDir
-        _ := try copyRuntime(resolved(dir, rest: StandaloneDir))
+        _ := try copyRuntime(resolve(dir, rest: StandaloneDir))
     else if runtimeDir = "" then
         runtimeDir := sourceText(try pathFrom(dir, target: try ownRuntime()))
     let grammarFile := name(grammarPath)
@@ -144,9 +144,9 @@ function writeUnits(
         hooksDir: hooksDir,
     )
     let tree := treeUnit(a, grammarFile, runtimeDir: runtimeDir)
-    _ := try writeText(resolved(dir, rest: "{base}Tree.pst"), text: tree)
-    _ := try writeText(resolved(dir, rest: "{base}Lexer.pst"), text: lexer)
-    return writeText(resolved(dir, rest: "{base}Parser.pst"), text: parserUnit(
+    _ := try writeText(resolve(dir, rest: "{base}Tree.pst"), text: tree)
+    _ := try writeText(resolve(dir, rest: "{base}Lexer.pst"), text: lexer)
+    return writeText(resolve(dir, rest: "{base}Parser.pst"), text: parserUnit(
         a,
         grammarFile,
         runtimeDir: runtimeDir,
@@ -160,7 +160,7 @@ function generate(grammarPath: Path, options: Options): Result[Integer, Integer]
             complain(message)
             return Err(2)
         for problem in hookProblems(l.g, grammarPath, severity: "warning") do
-            writelnErr(problem)
+            writelnError(problem)
     return Ok(0)
 
 { ----------------------------------------------------------------------- parsing }
@@ -191,7 +191,7 @@ function runHooked(
 ): Integer
     let problems := hookProblems(l.g, grammarPath, severity: "error")
     for problem in problems do
-        writelnErr(problem)
+        writelnError(problem)
     if length(problems) > 0 then
         return 1
     case hookedParser(a, l.tables, grammarPath, version: Version) of
@@ -248,8 +248,8 @@ function command(arguments: List[String]): Result[Integer, Integer]
         if pending <> "" then
             key := pending
             pending := ""
-        else if startsWith(argument, prefix: "--") and isSome(find(argument, sub: "=")) then
-            let at := getOr(find(argument, sub: "="), default: 0)
+        else if startsWith(argument, prefix: "--") and find(argument, part: "=") is Some(_) then
+            let at := getOr(find(argument, part: "="), default: 0)
             key := slice(argument, 0, at)
             value := slice(argument, at + 1, byteLength(argument))
         else if argument in ["-o", "--out", "-r", "--rule", "--runtime"] then
@@ -270,7 +270,7 @@ function command(arguments: List[String]): Result[Integer, Integer]
             "--tokens": options.tokens := true
             else:
                 if startsWith(key, prefix: "-") then
-                    writelnErr("lindeboom: unknown option '{key}'\n\n{Usage}")
+                    writelnError("lindeboom: unknown option '{key}'\n\n{Usage}")
                     return Err(2)
                 add(var names, argument)
     if pending = "" and length(names) = 2 and names[0] = "check" then
@@ -279,7 +279,7 @@ function command(arguments: List[String]): Result[Integer, Integer]
         return generate(path(names[1]), options)
     if pending = "" and length(names) = 3 and names[0] = "parse" then
         return parse(path(names[1]), inputPath: path(names[2]), options: options)
-    writelnErr(Usage)
+    writelnError(Usage)
     return Err(2)
 
 let status := case command(args()) of

@@ -216,7 +216,7 @@ export function withBrackets(d: Diagnostics, tree: PasthonNode): Diagnostics
             if b.replaces is Some(at) then
                 if x.pos = at and startsWith(x.message, prefix: "E0004") then
                     first := i
-            else if isSome(x.syntax) and not (x.pos < b.pos) and isFollowOn(x.message) then
+            else if x.syntax is Some(_) and not (x.pos < b.pos) and isFollowOn(x.message) then
                 if first < 0 or x.pos < d.items[first].pos then
                     first := i
         if first >= 0 then

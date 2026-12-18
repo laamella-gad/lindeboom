@@ -83,9 +83,9 @@ function tokensOf(n: G4Node, kind: G4TokenKind): List[G4Node]
 
 { The `.g4` files right in `dir`, by name. }
 function grammarFiles(dir: Path): Result[List[String], String]
-    var names := try listDir(dir)
+    var names := try listDirectory(dir)
     sort(var names)
-    return Ok(for n in names do if extension(path(n)) = ".g4" and isFile(resolved(dir, rest: n)) then n)
+    return Ok(for n in names do if extension(path(n)) = ".g4" and isFile(resolve(dir, rest: n)) then n)
 
 { ----------------------------------------------------------------------- notes }
 
@@ -151,7 +151,7 @@ function convertFile(var c: Converter, f: G4File): Result[Done, String]
             Channels:
                 note(var c, "channels-block", n, what: text(n))
             NamedCode:
-                note(var c, "named-action", n, what: "@{text(key(n).get())}")
+                note(var c, "named-action", n, what: "@{text(key(n).value())}")
             ModeStart:
                 c.mode := modeNumber(var c, text(sonsOf(n, G4NodeKind.Name)[0]))
             Rule:
@@ -159,10 +159,10 @@ function convertFile(var c: Converter, f: G4File): Result[Done, String]
             else:
                 pass
     if vocab <> "" then
-        let lexer := try load(resolved(parent(f.file), rest: "{vocab}.g4"))
+        let lexer := try load(resolve(parent(f.file), rest: "{vocab}.g4"))
         try convertFile(var c, lexer)
     for name in imports do
-        let imported := try load(resolved(parent(f.file), rest: "{name}.g4"))
+        let imported := try load(resolve(parent(f.file), rest: "{name}.g4"))
         try convertFile(var c, imported)
     c.file := outer
     return Ok(Done)
@@ -245,14 +245,14 @@ function alternativeText(var c: Converter, a: G4Node, rule: String, isLexer: Boo
 { "right" if `options` has `assoc=right`. }
 function assocOf(options: G4Node): String
     for o in sonsOf(options, G4NodeKind.ElementOption) do
-        if text(key(o).get()) = "assoc" and value(o) is Some(v) then
+        if text(key(o).value()) = "assoc" and value(o) is Some(v) then
             return text(v)
     return ""
 
 function elementText(var c: Converter, e: G4Node, var isRight: Boolean, isLexer: Boolean): Option[String]
     var labelText := ""
     if e.kind = G4NodeKind.Labeled then
-        var name := text(label(e).get())
+        var name := text(label(e).value())
         if name in ReservedLabels then
             note(var c, "label-renamed", e, what: name)
             name := "{name}_"
@@ -299,7 +299,7 @@ function atomOf(var c: Converter, a: G4Node, var isRight: Boolean, isLexer: Bool
             return if length(strings) = 1 then text(strings[0]) else "{text(strings[0])}..{text(strings[1])}"
         CharSet:
             let set := text(a)
-            if find(set, sub: "\\p") is Some(_) or find(set, sub: "\\P") is Some(_) then
+            if find(set, part: "\\p") is Some(_) or find(set, part: "\\P") is Some(_) then
                 note(var c, "unicode-property", a, what: set)
             return if c.caseInsensitive then caselessSet(set) else set
         Wildcard:
@@ -323,7 +323,7 @@ function atomOf(var c: Converter, a: G4Node, var isRight: Boolean, isLexer: Bool
 { ----------------------------------------------------------------------- lexer commands }
 
 function commandText(var c: Converter, n: G4Node, rule: String): Option[String]
-    let name := text(key(n).get())
+    let name := text(key(n).value())
     let argument := if value(n) is Some(v) then text(v) else ""
     case name of
         "skip":
@@ -390,13 +390,11 @@ function literalChars(quoted: String): List[String]
     return result
 
 function textOf(cs: List[Char], start: Integer, stop: Integer): String
-    var parts: List[String] := []
-    for i := start to stop - 1 do
-        add(var parts, "{cs[i]}")
+    let parts := for i := start to stop - 1 do "{cs[i]}"
     return join(parts, separator: "")
 
 function isLetter(s: String): Boolean
-    return byteLength(s) = 1 and lowerCase(s) <> upperCase(s)
+    return byteLength(s) = 1 and toLowerCase(s) <> toUpperCase(s)
 
 { A literal that matches either case of its letters. }
 function caseless(quoted: String): String
@@ -410,7 +408,7 @@ function caseless(quoted: String): String
             if length(plain) > 0 then
                 add(var result, "'{join(plain, separator: "")}'")
                 plain := []
-            add(var result, "[{lowerCase(p)}{upperCase(p)}]")
+            add(var result, "[{toLowerCase(p)}{toUpperCase(p)}]")
         else
             add(var plain, if p = "'" then "\\'" else p)
     if length(plain) > 0 then
@@ -421,8 +419,8 @@ function caselessRange(var c: Converter, n: G4Node, low: String, high: String): 
     let a := literalChars(low)
     let b := literalChars(high)
     if length(a) = 1 and length(b) = 1 and isLetter(a[0]) and isLetter(b[0]) then
-        let lower := "'{lowerCase(a[0])}'..'{lowerCase(b[0])}'"
-        let upper := "'{upperCase(a[0])}'..'{upperCase(b[0])}'"
+        let lower := "'{toLowerCase(a[0])}'..'{toLowerCase(b[0])}'"
+        let upper := "'{toUpperCase(a[0])}'..'{toUpperCase(b[0])}'"
         return "({lower} | {upper})"
     note(var c, "caseless-range", n, what: "{low}..{high}")
     return "{low}..{high}"
@@ -454,11 +452,11 @@ function caselessSet(set: String): String
     return "[{join(added, separator: "")}{slice(set, 1, byteLength(set))}"
 
 function otherCase(s: String): String
-    return if lowerCase(s) = s then upperCase(s) else lowerCase(s)
+    return if toLowerCase(s) = s then toUpperCase(s) else toLowerCase(s)
 
 function isUpper(name: String): Boolean
     let first := slice(name, 0, 1)
-    return upperCase(first) = first and lowerCase(first) <> first
+    return toUpperCase(first) = first and toLowerCase(first) <> first
 
 { ----------------------------------------------------------------------- recursion (issue 41) }
 
@@ -505,7 +503,7 @@ function isSelf(e: G4Node, name: String, allowed: List[String]): Boolean
 
 function textOfElements(var c: Converter, es: List[G4Node]): String
     var isRight := false
-    return join(for e in es do elementText(var c, e, var isRight, isLexer: true).get(), separator: " ")
+    return join(for e in es do elementText(var c, e, var isRight, isLexer: true).value(), separator: " ")
 
 function choice(parts: List[String]): String
     return if length(parts) = 1 then parts[0] else "({join(parts, separator: " | ")})"
@@ -720,7 +718,7 @@ function mainGrammar(dir: Path, var notes: List[String]): Result[G4File, String]
     var parsers: List[G4File] := []
     var lexers: List[G4File] := []
     for name in try grammarFiles(dir) do
-        let f := try load(resolved(dir, rest: name))
+        let f := try load(resolve(dir, rest: name))
         case f.flavour of
             "": add(var combined, f)
             "parser": add(var parsers, f)
@@ -756,9 +754,9 @@ function convert(dir: Path, out: Path): Result[Done, String]
     var name := main.name
     if main.flavour = "parser" and endsWith(name, suffix: "Parser") then
         name := slice(name, 0, byteLength(name) - 6)
-    _ := makeDirs(out)
-    try writeText(resolved(out, rest: "{name}.ldb"), text: grammarText(c, name))
-    try writeText(resolved(out, rest: "notes.tsv"), text: join(for n in c.notes do "{n}\n", separator: ""))
+    _ := makeDirectories(out)
+    try writeText(resolve(out, rest: "{name}.ldb"), text: grammarText(c, name))
+    try writeText(resolve(out, rest: "notes.tsv"), text: join(for n in c.notes do "{n}\n", separator: ""))
     writeln("{name}\t{c.firstParserRule}")
     return Ok(Done)
 
@@ -769,8 +767,8 @@ function writeText(file: Path, text: String): Result[Done, String]
     return Ok(Done)
 
 if length(args()) <> 2 then
-    writelnErr("usage: Convert DIR OUT")
+    writelnError("usage: Convert DIR OUT")
     halt(2)
 if convert(path(args()[0]), out: path(args()[1])) is Err(message) then
-    writelnErr(message)
+    writelnError(message)
     halt(1)

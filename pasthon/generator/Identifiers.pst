@@ -24,11 +24,11 @@ function withFirst(s: String, change: function(Char): Char): String
 
 { `ifStmt` -> `IfStmt`. }
 export function capitalized(s: String): String
-    return withFirst(s, c => upperCase(c))
+    return withFirst(s, c => toUpperCase(c))
 
 { `IfStmt` -> `ifStmt`. }
 export function uncapitalized(s: String): String
-    return withFirst(s, c => lowerCase(c))
+    return withFirst(s, c => toLowerCase(c))
 
 { `base`, with a number if it is in `used` already. Adds the result to `used`. }
 export function uniqueName(base: String, var used: Set[String]): String

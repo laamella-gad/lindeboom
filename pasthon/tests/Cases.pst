@@ -64,7 +64,7 @@ function interpreted(l: Loaded, c: TestCase, full: Boolean): String
     return "{reportOf(r.diagnostics)}{treeText(r.tree, treeNames(l.a))}"
 
 procedure compareOutput(var r: Runner, c: TestCase, got: String)
-    let expected := fromBytes(c.expected)
+    let expected := ofBytes(c.expected)
     if got = expected then
         inc(var r.passed)
         return
@@ -107,7 +107,7 @@ function driver(l: Loaded, runtimeDir: String): String
             report(d)
 
         for i := 0 to length(args()) div 2 - 1 do
-            let source := readAllBytes(open(path(args()[2 * i + 1])).get()).get()
+            let source := readAllBytes(open(path(args()[2 * i + 1])).value()).value()
             case args()[2 * i] of
         {join(arms, separator: "\n")}
                 else: showTokens(source)
@@ -115,19 +115,19 @@ function driver(l: Loaded, runtimeDir: String): String
         """
 
 procedure save(file: Path, data: List[Byte])
-    let created := create(file).get()
-    _ := writeBytes(created, data).get()
-    _ := close(created).get()
+    let created := create(file).value()
+    _ := writeBytes(created, data).value()
+    _ := close(created).value()
 
 procedure save(file: Path, text: String)
-    save(file, bytes(text))
+    save(file, toBytes(text))
 
 { Runs `cases`, all with grammar `l`, through a parser generated in `dir`. }
 procedure runGenerated(var r: Runner, l: Loaded, cases: List[TestCase], pst: Path, dir: Path)
-    let runtimeDir := sourceText(realPath(resolved(sourceDir(), rest: "../runtime")).get())
+    let runtimeDir := sourceText(realPath(resolve(sourceDir(), rest: "../runtime")).value())
     let prefix := unitPrefix(l.g)
-    save(resolved(dir, rest: "{prefix}Tree.pst"), text: treeUnit(l.a, "g.ldb", runtimeDir: runtimeDir))
-    save(resolved(dir, rest: "{prefix}Lexer.pst"), text: lexerUnit(
+    save(resolve(dir, rest: "{prefix}Tree.pst"), text: treeUnit(l.a, "g.ldb", runtimeDir: runtimeDir))
+    save(resolve(dir, rest: "{prefix}Lexer.pst"), text: lexerUnit(
         l.g,
         l.a.v,
         l.tables,
@@ -135,28 +135,28 @@ procedure runGenerated(var r: Runner, l: Loaded, cases: List[TestCase], pst: Pat
         runtimeDir: runtimeDir,
         hooksDir: "",
     ))
-    save(resolved(dir, rest: "{prefix}Parser.pst"), text: parserUnit(
+    save(resolve(dir, rest: "{prefix}Parser.pst"), text: parserUnit(
         l.a,
         "g.ldb",
         runtimeDir: runtimeDir,
         hooksDir: "",
     ))
-    save(resolved(dir, rest: "Driver.pst"), text: driver(l, runtimeDir))
-    let log := resolved(dir, rest: "log")
-    let driverProgram := resolved(dir, rest: "driver")
-    let build := ["build", toString(resolved(dir, rest: "Driver.pst")), "-o", toString(driverProgram)]
-    if run(pst, build, output: Some(log)).get() <> 0 then
+    save(resolve(dir, rest: "Driver.pst"), text: driver(l, runtimeDir))
+    let log := resolve(dir, rest: "log")
+    let driverProgram := resolve(dir, rest: "driver")
+    let build := ["build", toString(resolve(dir, rest: "Driver.pst")), "-o", toString(driverProgram)]
+    if run(pst, build, output: Some(log)).value() <> 0 then
         inc(var r.failures)
-        writeln("line {cases[0].line}: {readAll(open(log).get()).get()}")
+        writeln("line {cases[0].line}: {readAll(open(log).value()).value()}")
         return
     var arguments: List[String] := []
     for i := 0 to length(cases) - 1 do
-        let input := resolved(dir, rest: "input{i}")
+        let input := resolve(dir, rest: "input{i}")
         save(input, cases[i].source)
         add(var arguments, if cases[i].kind = CaseKind.TokensCase then "-" else cases[i].rule)
         add(var arguments, toString(input))
-    let status := run(driverProgram, arguments, output: Some(log)).get()
-    let outputs := split(readAll(open(log).get()).get(), separator: "\u{0}")
+    let status := run(driverProgram, arguments, output: Some(log)).value()
+    let outputs := split(readAll(open(log).value()).value(), separator: "\u{0}")
     if status <> 0 then
         writeln("line {cases[0].line}: exit status {status}")
     for i := 0 to length(cases) - 1 do
@@ -166,10 +166,10 @@ procedure runGenerated(var r: Runner, l: Loaded, cases: List[TestCase], pst: Pat
 
 { The directory of this program's source, from the path of the cases. }
 function sourceDir(): Path
-    return parent(realPath(path(args()[0])).get())
+    return parent(realPath(path(args()[0])).value())
 
 procedure main()
-    let cases := readCases(path(args()[0])).get()
+    let cases := readCases(path(args()[0])).value()
     let option := if length(args()) > 1 then args()[1] else ""
     var r := Runner(failures: 0, passed: 0)
     var i := 0

@@ -37,7 +37,7 @@ function sonOf(n: PasthonNode, kind: PasthonNodeKind): Option[PasthonNode]
 
 { Whether the parser gave up in `n`. }
 function isBroken(n: PasthonNode): Boolean
-    return isSome(sonOf(n, PasthonNodeKind.Error))
+    return sonOf(n, PasthonNodeKind.Error) is Some(_)
 
 { The operation that `n`, an expression, consists of. }
 function operationOf(n: PasthonNode): Option[PasthonNode]
@@ -58,7 +58,7 @@ function closable(n: PasthonNode): Closable
         Repeat: "repeat"
         TestBlock: "test"
         ExternBlock: "external"
-        Defer: if isSome(sonOf(n, PasthonNodeKind.Block)) then "defer" else ""
+        Defer: if sonOf(n, PasthonNodeKind.Block) is Some(_) then "defer" else ""
         else: ""
     var owner := ""
     if n.kind = PasthonNodeKind.Routine then
@@ -272,7 +272,7 @@ procedure checkDirective(var d: Diagnostics, n: PasthonNode)
         if isToken(x, PasthonTokenKind.ID) then
             shown := text(x)
             at := pos(x)
-    if shown <> "" and not isLower(Char(bytes(shown)[0])) then
+    if shown <> "" and not isLower(Char(toBytes(shown)[0])) then
         error(var d, at, message: "E0040 directive '{shown}' must start with a lower-case letter")
 
 { Checks token `n`. }
@@ -338,7 +338,7 @@ export function parseSource(
 ): ParseResult[PasthonNode]
     var state := initialState()
     let text := normalized(source)
-    var result := parseFile(bytes(text), var state, fileName, cache)
+    var result := parseFile(toBytes(text), var state, fileName, cache)
     let widths := for line in split(text, separator: "\n") do indentation(line)
     let tree := result.tree
     checkHeader(var result.diagnostics, tree)
@@ -435,7 +435,7 @@ procedure checkHeader(var d: Diagnostics, tree: PasthonNode)
 function normalized(text: String): String
     if startsWith(text, prefix: "\u{FEFF}") then
         text := slice(text, 3, byteLength(text))
-    if isNone(find(text, sub: "\r")) then
+    if find(text, part: "\r") is None then
         return text
     let lines := replace(text, target: "\r\n", replacement: "\n")
     return replace(lines, target: "\r", replacement: "\n")

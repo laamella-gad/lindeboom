@@ -51,7 +51,7 @@ const
 function ruleJson(var p: State, returnState: Integer): JsonNode
     var n := node(p, JsonNodeKind.Json)
     enter(var p, 0, returnState: returnState)
-    if isNone(bodyJson(var p, var n)) then
+    if bodyJson(var p, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -65,7 +65,7 @@ function bodyJson(var p: State, var n: JsonNode): Option[Matched]
 function ruleValue(var p: State, returnState: Integer): JsonNode
     var n := errorNode(p)
     enter(var p, 1, returnState: returnState)
-    if isNone(bodyValue(var p, var n)) then
+    if bodyValue(var p, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -116,7 +116,7 @@ function bodyValue(var p: State, var n: JsonNode): Option[Matched]
 function rulePair(var p: State, returnState: Integer): JsonNode
     var n := node(p, JsonNodeKind.Pair)
     enter(var p, 2, returnState: returnState)
-    if isNone(bodyPair(var p, var n)) then
+    if bodyPair(var p, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -143,7 +143,7 @@ export function parseJson(
     return finished(var p, var tree, d)
 
 export function parseJson(source: String, fileName: String := "input"): ParseResult[JsonNode]
-    return parseJson(bytes(source), fileName)
+    return parseJson(toBytes(source), fileName)
 
 { Parses `source` with rule `value`. A `cache` from an earlier parse makes it
   faster. }
@@ -161,7 +161,7 @@ export function parseValue(
     return finished(var p, var tree, d)
 
 export function parseValue(source: String, fileName: String := "input"): ParseResult[JsonNode]
-    return parseValue(bytes(source), fileName)
+    return parseValue(toBytes(source), fileName)
 
 { Parses `source` with rule `pair`. A `cache` from an earlier parse makes it
   faster. }
@@ -179,7 +179,7 @@ export function parsePair(
     return finished(var p, var tree, d)
 
 export function parsePair(source: String, fileName: String := "input"): ParseResult[JsonNode]
-    return parsePair(bytes(source), fileName)
+    return parsePair(toBytes(source), fileName)
 
 function allKinds(): TreeKinds[JsonNodeKind, JsonLabel, JsonTokenKind]
     return TreeKinds(

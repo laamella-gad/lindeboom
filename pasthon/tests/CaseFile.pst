@@ -47,7 +47,7 @@ procedure addDecoded(var target: List[Byte], text: List[Byte], start: Integer, q
 
 { What is added to a block of lines for `line`, after its first character and a space. }
 procedure addLine(var target: List[Byte], line: String)
-    addDecoded(var target, text: bytes(line), start: 2, quoted: false)
+    addDecoded(var target, text: toBytes(line), start: 2, quoted: false)
     add(var target, Byte(10))
 
 function newCase(line: String, number: Integer): TestCase
@@ -60,7 +60,7 @@ function newCase(line: String, number: Integer): TestCase
     var rule := ""
     if kind <> CaseKind.GrammarCase then
         let before := split(line, separator: "\"")[0]
-        addDecoded(var source, text: bytes(line), start: byteLength(before) + 1, quoted: true)
+        addDecoded(var source, text: toBytes(line), start: byteLength(before) + 1, quoted: true)
         if kind = CaseKind.TreeCase then
             rule := split(line, separator: " ")[1]
     return TestCase(kind: kind, line: number, rule: rule, source: source, expected: [])
@@ -69,7 +69,7 @@ export function readCases(file: Path): Result[List[TestCase], String]
     let text := try readAll(try open(file))
     var cases: List[TestCase] := []
     var number := 0
-    for line in lines(text) do
+    for line in toLines(text) do
         inc(var number)
         let last := length(cases) - 1
         if startsWith(line, prefix: "|") then

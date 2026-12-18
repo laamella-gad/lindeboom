@@ -134,10 +134,10 @@ export function utf8Length(source: List[Byte], i: Integer): Integer
 { The text of `source` from offset `start` to `stop`, not included. Bytes that aren't
   UTF-8 are U+FFFD in it. }
 export function textOf(source: List[Byte], start, stop: Integer): String
-    return fromBytes(for i := start to stop - 1 do source[i])
+    return ofBytes(for i := start to stop - 1 do source[i])
 
 function hexByte(b: Integer): String
-    return upperCase(hexText(b, digits: 2))
+    return toUpperCase(toHex(b, digits: 2))
 
 { A character as it is written inside single quotes: control characters, quotes and
   backslashes as escapes. }
@@ -176,9 +176,7 @@ export function describedChar(source: List[Byte], i: Integer): String
     let size := utf8Length(source, i)
     if size = 0 then
         return "invalid UTF-8 byte 0x{hexByte(Integer(source[i]))}"
-    var parts: List[String] := []
-    for c in textOf(source, i, i + size) do
-        add(var parts, escapedChar(c))
+    let parts := for c in textOf(source, i, i + size) do escapedChar(c)
     return "unexpected character '{join(parts)}'"
 
 test "diagnostics come in source order"
@@ -199,9 +197,9 @@ test "syntax errors can be reworded"
     assert messages = ["plain", "bad x"]
 
 test "characters in messages"
-    assert quoted(bytes("a\n'\\é")) = "'a\\n\\'\\\\é'"
+    assert quoted(toBytes("a\n'\\é")) = "'a\\n\\'\\\\é'"
     assert quoted([$61, $FF, $01]) = "'a\\xFF\\x01'"
-    assert quoted(bytes("abcdef"), limit: 3) = "'abc...'"
+    assert quoted(toBytes("abcdef"), limit: 3) = "'abc...'"
     assert describedChar([$C3], 0) = "invalid UTF-8 byte 0xC3"
-    assert describedChar(bytes("é"), 0) = "unexpected character 'é'"
-    assert utf8Length([$ED, $A0, $80], 0) = 0 and utf8Length(bytes("😀"), 0) = 4
+    assert describedChar(toBytes("é"), 0) = "unexpected character 'é'"
+    assert utf8Length([$ED, $A0, $80], 0) = 0 and utf8Length(toBytes("😀"), 0) = 4

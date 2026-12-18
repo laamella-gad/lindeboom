@@ -9,7 +9,7 @@ uses (
 )
 
 function load(file: String): String
-    return readAll(open(path(file)).get()).get()
+    return readAll(open(path(file)).value()).value()
 
 { With `--comments`, it prints where the comments are instead. }
 let showComments := args()[0] = "--comments"

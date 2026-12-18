@@ -30,7 +30,7 @@ type
 { The characters of a string literal or character set, without its quotes or brackets and
   with its escapes. }
 function inside(n: LdbNode): List[Char]
-    let all := collect(chars(text(n)))
+    let all := collect(toChars(text(n)))
     return for i := 1 to length(all) - 2 do all[i]
 
 function textFrom(cs: List[Char]): String
@@ -187,7 +187,7 @@ procedure readIndentation(var s: State, n: LdbNode, var g: Grammar)
                 "dedent": readSetting(var s, x, var block.dedent)
                 "tabs": readSetting(var s, x, var block.tabs)
                 "brackets":
-                    if isSome(value(x)) then
+                    if value(x) is Some(_) then
                         let message := "'brackets' takes pairs of literals, as in '(' ')'"
                         error(var s.d, pos(k), message: message)
                     for b in x.sons do
@@ -241,10 +241,7 @@ function readModeItem(var s: State, n: LdbNode): ModeItem
     return ModeItem(pos: pos(n), isTransition: word = "on", tokens: tokens, target: goal)
 
 function readMode(var s: State, n: LdbNode): Mode
-    var items: List[ModeItem] := []
-    for x in n.sons do
-        if x.kind = LdbNodeKind.ModeItem then
-            add(var items, readModeItem(var s, x))
+    let items := for x in n.sons do if x.kind = LdbNodeKind.ModeItem then readModeItem(var s, x)
     return Mode(pos: pos(n), name: text(name(n)), items: items)
 
 { ----------------------------------------------------------------------- expressions }
@@ -318,7 +315,7 @@ function readElement(var s: State, n: LdbNode): Expr
     let suffix := n.sons[length(n.sons) - 1]
     if suffix.kind <> LdbNodeKind.Suffix then
         return atom
-    let greedy := isNone(lazy(suffix))
+    let greedy := lazy(suffix) is None
     case op(suffix).token of
         Question:
             return expr(var s, atom.pos, Optional(inner: atom, greedy: greedy))
@@ -328,10 +325,7 @@ function readElement(var s: State, n: LdbNode): Expr
             return expr(var s, atom.pos, Loop(inner: atom, greedy: greedy, once: true))
 
 function readSequence(var s: State, n: LdbNode, pos: SourcePos): Expr
-    var items: List[Expr] := []
-    for x in n.sons do
-        if x.kind in ElementKinds then
-            add(var items, readElement(var s, x))
+    let items := for x in n.sons do if x.kind in ElementKinds then readElement(var s, x)
     return expr(var s, pos, Sequence(items: items))
 
 { ----------------------------------------------------------------------- rules }

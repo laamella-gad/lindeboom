@@ -225,7 +225,7 @@ procedure readCommands(var s: Session)
             write(if pending = "" then "miniML> " else "      > ")
         if getOr(readln(), default: None) is Some(line) then
             pending := "{pending}{line}\n"
-            if find(pending, sub: ";;") is Some(_) then
+            if find(pending, part: ";;") is Some(_) then
                 execute(var s, pending, fileName: "stdin")
                 pending := ""
         else
@@ -235,6 +235,6 @@ procedure readCommands(var s: Session)
 
 var session := Session(types: [:], values: [])
 for file in args() do
-    execute(var session, readAll(open(path(file)).get()).get(), fileName: file)
+    execute(var session, readAll(open(path(file)).value()).value(), fileName: file)
 if length(args()) = 0 then
     readCommands(var session)

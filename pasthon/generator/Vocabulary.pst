@@ -78,7 +78,7 @@ export function quotedLiteral(text: String): String
             '\n': "\\n"
             '\r': "\\r"
             '\t': "\\t"
-            else: if code < 32 or code = 127 then "\\u{upperCase(hexText(code, digits: 4))}" else "{c}"
+            else: if code < 32 or code = 127 then "\\u{toUpperCase(toHex(code, digits: 4))}" else "{c}"
         add(var parts, part)
     add(var parts, "'")
     return join(parts)
@@ -93,9 +93,9 @@ function literalName(text: String): String
             let startsWithDigit := length(parts) = 0 and not isAsciiLetter(c)
             if startsWithDigit then
                 add(var parts, "N")
-            add(var parts, if inWord then "{c}" else "{upperCase(c)}")
+            add(var parts, if inWord then "{c}" else "{toUpperCase(c)}")
         else
-            let code := upperCase(hexText(Integer(c), digits: 4))
+            let code := toUpperCase(toHex(Integer(c), digits: 4))
             add(var parts, getOr(PunctuationNames, c, default: "U{code}"))
         inWord := isWord
     return join(parts)

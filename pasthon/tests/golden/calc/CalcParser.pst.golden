@@ -50,7 +50,7 @@ const
 function ruleCalc(var p: State, returnState: Integer): CalcNode
     var n := node(p, CalcNodeKind.Calc)
     enter(var p, 0, returnState: returnState)
-    if isNone(bodyCalc(var p, var n)) then
+    if bodyCalc(var p, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -64,7 +64,7 @@ function bodyCalc(var p: State, var n: CalcNode): Option[Matched]
 function ruleExpr(var p: State, returnState: Integer): CalcNode
     var n := node(p, CalcNodeKind.Expr)
     enter(var p, 1, returnState: returnState)
-    if isNone(bodyExpr(var p, var n)) then
+    if bodyExpr(var p, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -80,7 +80,7 @@ function bodyExpr(var p: State, var n: CalcNode): Option[Matched]
 function ruleTerm(var p: State, returnState: Integer): CalcNode
     var n := node(p, CalcNodeKind.Term)
     enter(var p, 2, returnState: returnState)
-    if isNone(bodyTerm(var p, var n)) then
+    if bodyTerm(var p, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -96,7 +96,7 @@ function bodyTerm(var p: State, var n: CalcNode): Option[Matched]
 function ruleFactor(var p: State, returnState: Integer): CalcNode
     var n := errorNode(p)
     enter(var p, 3, returnState: returnState)
-    if isNone(bodyFactor(var p, var n)) then
+    if bodyFactor(var p, var n) is None then
         recover(var p, var n)
     leave(var p)
     return n
@@ -134,7 +134,7 @@ export function parseCalc(
     return finished(var p, var tree, d)
 
 export function parseCalc(source: String, fileName: String := "input"): ParseResult[CalcNode]
-    return parseCalc(bytes(source), fileName)
+    return parseCalc(toBytes(source), fileName)
 
 { Parses `source` with rule `expr`. A `cache` from an earlier parse makes it
   faster. }
@@ -152,7 +152,7 @@ export function parseExpr(
     return finished(var p, var tree, d)
 
 export function parseExpr(source: String, fileName: String := "input"): ParseResult[CalcNode]
-    return parseExpr(bytes(source), fileName)
+    return parseExpr(toBytes(source), fileName)
 
 { Parses `source` with rule `term`. A `cache` from an earlier parse makes it
   faster. }
@@ -170,7 +170,7 @@ export function parseTerm(
     return finished(var p, var tree, d)
 
 export function parseTerm(source: String, fileName: String := "input"): ParseResult[CalcNode]
-    return parseTerm(bytes(source), fileName)
+    return parseTerm(toBytes(source), fileName)
 
 { Parses `source` with rule `factor`. A `cache` from an earlier parse makes it
   faster. }
@@ -188,7 +188,7 @@ export function parseFactor(
     return finished(var p, var tree, d)
 
 export function parseFactor(source: String, fileName: String := "input"): ParseResult[CalcNode]
-    return parseFactor(bytes(source), fileName)
+    return parseFactor(toBytes(source), fileName)
 
 function allKinds(): TreeKinds[CalcNodeKind, CalcLabel, CalcTokenKind]
     return TreeKinds(
