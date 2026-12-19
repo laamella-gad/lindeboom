@@ -134,7 +134,7 @@ export function parseCalc(
     return finished(var p, var tree, d)
 
 export function parseCalc(source: String, fileName: String := "input"): ParseResult[CalcNode]
-    return parseCalc(toBytes(source), fileName)
+    return parseCalc(source.toBytes(), fileName)
 
 { Parses `source` with rule `expr`. A `cache` from an earlier parse makes it
   faster. }
@@ -152,7 +152,7 @@ export function parseExpr(
     return finished(var p, var tree, d)
 
 export function parseExpr(source: String, fileName: String := "input"): ParseResult[CalcNode]
-    return parseExpr(toBytes(source), fileName)
+    return parseExpr(source.toBytes(), fileName)
 
 { Parses `source` with rule `term`. A `cache` from an earlier parse makes it
   faster. }
@@ -170,7 +170,7 @@ export function parseTerm(
     return finished(var p, var tree, d)
 
 export function parseTerm(source: String, fileName: String := "input"): ParseResult[CalcNode]
-    return parseTerm(toBytes(source), fileName)
+    return parseTerm(source.toBytes(), fileName)
 
 { Parses `source` with rule `factor`. A `cache` from an earlier parse makes it
   faster. }
@@ -188,7 +188,7 @@ export function parseFactor(
     return finished(var p, var tree, d)
 
 export function parseFactor(source: String, fileName: String := "input"): ParseResult[CalcNode]
-    return parseFactor(toBytes(source), fileName)
+    return parseFactor(source.toBytes(), fileName)
 
 function allKinds(): TreeKinds[CalcNodeKind, CalcLabel, CalcTokenKind]
     return TreeKinds(

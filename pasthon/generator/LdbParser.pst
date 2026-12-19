@@ -611,7 +611,7 @@ export function parseFile(
     return finished(var p, var tree, d)
 
 export function parseFile(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseFile(toBytes(source), fileName)
+    return parseFile(source.toBytes(), fileName)
 
 { Parses `source` with rule `topLevel`. A `cache` from an earlier parse makes it
   faster. }
@@ -629,7 +629,7 @@ export function parseTopLevel(
     return finished(var p, var tree, d)
 
 export function parseTopLevel(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseTopLevel(toBytes(source), fileName)
+    return parseTopLevel(source.toBytes(), fileName)
 
 { Parses `source` with rule `options`. A `cache` from an earlier parse makes it
   faster. }
@@ -647,7 +647,7 @@ export function parseOptions(
     return finished(var p, var tree, d)
 
 export function parseOptions(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseOptions(toBytes(source), fileName)
+    return parseOptions(source.toBytes(), fileName)
 
 { Parses `source` with rule `option`. A `cache` from an earlier parse makes it
   faster. }
@@ -665,7 +665,7 @@ export function parseOption(
     return finished(var p, var tree, d)
 
 export function parseOption(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseOption(toBytes(source), fileName)
+    return parseOption(source.toBytes(), fileName)
 
 { Parses `source` with rule `tokens`. A `cache` from an earlier parse makes it
   faster. }
@@ -683,7 +683,7 @@ export function parseTokens(
     return finished(var p, var tree, d)
 
 export function parseTokens(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseTokens(toBytes(source), fileName)
+    return parseTokens(source.toBytes(), fileName)
 
 { Parses `source` with rule `tokenNames`. A `cache` from an earlier parse makes it
   faster. }
@@ -701,7 +701,7 @@ export function parseTokenNames(
     return finished(var p, var tree, d)
 
 export function parseTokenNames(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseTokenNames(toBytes(source), fileName)
+    return parseTokenNames(source.toBytes(), fileName)
 
 { Parses `source` with rule `indentation`. A `cache` from an earlier parse makes it
   faster. }
@@ -719,7 +719,7 @@ export function parseIndentation(
     return finished(var p, var tree, d)
 
 export function parseIndentation(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseIndentation(toBytes(source), fileName)
+    return parseIndentation(source.toBytes(), fileName)
 
 { Parses `source` with rule `setting`. A `cache` from an earlier parse makes it
   faster. }
@@ -737,7 +737,7 @@ export function parseSetting(
     return finished(var p, var tree, d)
 
 export function parseSetting(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseSetting(toBytes(source), fileName)
+    return parseSetting(source.toBytes(), fileName)
 
 { Parses `source` with rule `bracket`. A `cache` from an earlier parse makes it
   faster. }
@@ -755,7 +755,7 @@ export function parseBracket(
     return finished(var p, var tree, d)
 
 export function parseBracket(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseBracket(toBytes(source), fileName)
+    return parseBracket(source.toBytes(), fileName)
 
 { Parses `source` with rule `rule`. A `cache` from an earlier parse makes it
   faster. }
@@ -773,7 +773,7 @@ export function parseRule(
     return finished(var p, var tree, d)
 
 export function parseRule(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseRule(toBytes(source), fileName)
+    return parseRule(source.toBytes(), fileName)
 
 { Parses `source` with rule `ruleAlt`. A `cache` from an earlier parse makes it
   faster. }
@@ -791,7 +791,7 @@ export function parseRuleAlt(
     return finished(var p, var tree, d)
 
 export function parseRuleAlt(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseRuleAlt(toBytes(source), fileName)
+    return parseRuleAlt(source.toBytes(), fileName)
 
 { Parses `source` with rule `assoc`. A `cache` from an earlier parse makes it
   faster. }
@@ -809,7 +809,7 @@ export function parseAssoc(
     return finished(var p, var tree, d)
 
 export function parseAssoc(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseAssoc(toBytes(source), fileName)
+    return parseAssoc(source.toBytes(), fileName)
 
 { Parses `source` with rule `command`. A `cache` from an earlier parse makes it
   faster. }
@@ -827,7 +827,7 @@ export function parseCommand(
     return finished(var p, var tree, d)
 
 export function parseCommand(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseCommand(toBytes(source), fileName)
+    return parseCommand(source.toBytes(), fileName)
 
 { Parses `source` with rule `element`. A `cache` from an earlier parse makes it
   faster. }
@@ -845,7 +845,7 @@ export function parseElement(
     return finished(var p, var tree, d)
 
 export function parseElement(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseElement(toBytes(source), fileName)
+    return parseElement(source.toBytes(), fileName)
 
 { Parses `source` with rule `atom`. A `cache` from an earlier parse makes it
   faster. }
@@ -863,7 +863,7 @@ export function parseAtom(
     return finished(var p, var tree, d)
 
 export function parseAtom(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseAtom(toBytes(source), fileName)
+    return parseAtom(source.toBytes(), fileName)
 
 { Parses `source` with rule `primary`. A `cache` from an earlier parse makes it
   faster. }
@@ -881,7 +881,7 @@ export function parsePrimary(
     return finished(var p, var tree, d)
 
 export function parsePrimary(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parsePrimary(toBytes(source), fileName)
+    return parsePrimary(source.toBytes(), fileName)
 
 { Parses `source` with rule `subAlt`. A `cache` from an earlier parse makes it
   faster. }
@@ -899,7 +899,7 @@ export function parseSubAlt(
     return finished(var p, var tree, d)
 
 export function parseSubAlt(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseSubAlt(toBytes(source), fileName)
+    return parseSubAlt(source.toBytes(), fileName)
 
 { Parses `source` with rule `suffix`. A `cache` from an earlier parse makes it
   faster. }
@@ -917,7 +917,7 @@ export function parseSuffix(
     return finished(var p, var tree, d)
 
 export function parseSuffix(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseSuffix(toBytes(source), fileName)
+    return parseSuffix(source.toBytes(), fileName)
 
 { Parses `source` with rule `modes`. A `cache` from an earlier parse makes it
   faster. }
@@ -935,7 +935,7 @@ export function parseModes(
     return finished(var p, var tree, d)
 
 export function parseModes(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseModes(toBytes(source), fileName)
+    return parseModes(source.toBytes(), fileName)
 
 { Parses `source` with rule `mode`. A `cache` from an earlier parse makes it
   faster. }
@@ -953,7 +953,7 @@ export function parseMode(
     return finished(var p, var tree, d)
 
 export function parseMode(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseMode(toBytes(source), fileName)
+    return parseMode(source.toBytes(), fileName)
 
 { Parses `source` with rule `modeItem`. A `cache` from an earlier parse makes it
   faster. }
@@ -971,7 +971,7 @@ export function parseModeItem(
     return finished(var p, var tree, d)
 
 export function parseModeItem(source: String, fileName: String := "input"): ParseResult[LdbNode]
-    return parseModeItem(toBytes(source), fileName)
+    return parseModeItem(source.toBytes(), fileName)
 
 function allKinds(): TreeKinds[LdbNodeKind, LdbLabel, LdbTokenKind]
     return TreeKinds(

@@ -165,7 +165,7 @@ function bodyFunction(var p: State, var state: Scopes, var n: MiniCNode): Option
     attach(var n, son: ruleType(var p, var state, 12))
     try match(var p, var n, MiniCTokenKind.ID, MiniCLabel.Name)
     { minic.ldb:8:28 needs `procedure openScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
-    MiniCHooks.openScope(p, n, var state)
+    MiniCHooks::openScope(p, n, var state)
     try match(var p, var n, MiniCTokenKind.LParen)
     if peek(p) in Set3 then
         attach(var n, son: ruleParameter(var p, var state, 18))
@@ -177,7 +177,7 @@ function bodyFunction(var p: State, var state: Scopes, var n: MiniCNode): Option
     try match(var p, var n, MiniCTokenKind.RParen)
     attach(var n, son: ruleBlock(var p, var state, 22))
     { minic.ldb:8:83 needs `procedure closeScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
-    MiniCHooks.closeScope(p, n, var state)
+    MiniCHooks::closeScope(p, n, var state)
     return Some(Matched)
 
 { `parameter`, line 9. }
@@ -193,7 +193,7 @@ function bodyParameter(var p: State, var state: Scopes, var n: MiniCNode): Optio
     attach(var n, son: ruleType(var p, var state, 25))
     attach(var n, son: ruleDeclarator(var p, var state, 26))
     { minic.ldb:9:31 needs `procedure declareVariable(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
-    MiniCHooks.declareVariable(p, n, var state)
+    MiniCHooks::declareVariable(p, n, var state)
     return Some(Matched)
 
 { `declaration`, line 10. }
@@ -213,7 +213,7 @@ function bodyDeclaration(var p: State, var state: Scopes, var n: MiniCNode): Opt
             attach(var n, son: ruleType(var p, var state, 32))
             attach(var n, son: ruleDeclarator(var p, var state, 33))
             { minic.ldb:10:41 needs `procedure declareType(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
-            MiniCHooks.declareType(p, n, var state)
+            MiniCHooks::declareType(p, n, var state)
             try match(var p, var n, MiniCTokenKind.Semi)
         Int, Char, Void, ID:
             n.kind := MiniCNodeKind.Variables
@@ -238,7 +238,7 @@ function ruleVariable(var p: State, var state: Scopes, returnState: Integer): Mi
 function bodyVariable(var p: State, var state: Scopes, var n: MiniCNode): Option[Matched]
     attach(var n, son: ruleDeclarator(var p, var state, 44))
     { minic.ldb:9:31 needs `procedure declareVariable(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
-    MiniCHooks.declareVariable(p, n, var state)
+    MiniCHooks::declareVariable(p, n, var state)
     if peek(p) in Set7 then
         try match(var p, var n, MiniCTokenKind.Eq)
         attach(var n, son: ruleExpr(var p, var state, 43, 0))
@@ -303,12 +303,12 @@ function ruleBlock(var p: State, var state: Scopes, returnState: Integer): MiniC
 function bodyBlock(var p: State, var state: Scopes, var n: MiniCNode): Option[Matched]
     try match(var p, var n, MiniCTokenKind.LBrace)
     { minic.ldb:8:28 needs `procedure openScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
-    MiniCHooks.openScope(p, n, var state)
+    MiniCHooks::openScope(p, n, var state)
     while more(var p, var n, Set13, Set14) do
         attach(var n, son: ruleStatement(var p, var state, 71))
     try match(var p, var n, MiniCTokenKind.RBrace)
     { minic.ldb:8:83 needs `procedure closeScope(view: MiniCView, n: MiniCNode, var state: Scopes)` in `MiniCHooks`. }
-    MiniCHooks.closeScope(p, n, var state)
+    MiniCHooks::closeScope(p, n, var state)
     return Some(Matched)
 
 { `statement`, line 18. }
@@ -457,14 +457,14 @@ export function parseFile(
     return finished(var p, var tree, d)
 
 export function parseFile(source: List[Byte], fileName: String := "input"): ParseResult[MiniCNode]
-    var state := MiniCHooks.initialState()
+    var state := MiniCHooks::initialState()
     return parseFile(source, var state, fileName)
 
 export function parseFile(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseFile(toBytes(source), var state, fileName)
+    return parseFile(source.toBytes(), var state, fileName)
 
 export function parseFile(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseFile(toBytes(source), fileName)
+    return parseFile(source.toBytes(), fileName)
 
 { Parses `source` with rule `item`. A `cache` from an earlier parse makes it
   faster. }
@@ -485,14 +485,14 @@ export function parseItem(
     return finished(var p, var tree, d)
 
 export function parseItem(source: List[Byte], fileName: String := "input"): ParseResult[MiniCNode]
-    var state := MiniCHooks.initialState()
+    var state := MiniCHooks::initialState()
     return parseItem(source, var state, fileName)
 
 export function parseItem(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseItem(toBytes(source), var state, fileName)
+    return parseItem(source.toBytes(), var state, fileName)
 
 export function parseItem(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseItem(toBytes(source), fileName)
+    return parseItem(source.toBytes(), fileName)
 
 { Parses `source` with rule `function`. A `cache` from an earlier parse makes it
   faster. }
@@ -513,14 +513,14 @@ export function parseFunction(
     return finished(var p, var tree, d)
 
 export function parseFunction(source: List[Byte], fileName: String := "input"): ParseResult[MiniCNode]
-    var state := MiniCHooks.initialState()
+    var state := MiniCHooks::initialState()
     return parseFunction(source, var state, fileName)
 
 export function parseFunction(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseFunction(toBytes(source), var state, fileName)
+    return parseFunction(source.toBytes(), var state, fileName)
 
 export function parseFunction(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseFunction(toBytes(source), fileName)
+    return parseFunction(source.toBytes(), fileName)
 
 { Parses `source` with rule `parameter`. A `cache` from an earlier parse makes it
   faster. }
@@ -541,14 +541,14 @@ export function parseParameter(
     return finished(var p, var tree, d)
 
 export function parseParameter(source: List[Byte], fileName: String := "input"): ParseResult[MiniCNode]
-    var state := MiniCHooks.initialState()
+    var state := MiniCHooks::initialState()
     return parseParameter(source, var state, fileName)
 
 export function parseParameter(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseParameter(toBytes(source), var state, fileName)
+    return parseParameter(source.toBytes(), var state, fileName)
 
 export function parseParameter(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseParameter(toBytes(source), fileName)
+    return parseParameter(source.toBytes(), fileName)
 
 { Parses `source` with rule `declaration`. A `cache` from an earlier parse makes it
   faster. }
@@ -569,14 +569,14 @@ export function parseDeclaration(
     return finished(var p, var tree, d)
 
 export function parseDeclaration(source: List[Byte], fileName: String := "input"): ParseResult[MiniCNode]
-    var state := MiniCHooks.initialState()
+    var state := MiniCHooks::initialState()
     return parseDeclaration(source, var state, fileName)
 
 export function parseDeclaration(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseDeclaration(toBytes(source), var state, fileName)
+    return parseDeclaration(source.toBytes(), var state, fileName)
 
 export function parseDeclaration(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseDeclaration(toBytes(source), fileName)
+    return parseDeclaration(source.toBytes(), fileName)
 
 { Parses `source` with rule `variable`. A `cache` from an earlier parse makes it
   faster. }
@@ -597,14 +597,14 @@ export function parseVariable(
     return finished(var p, var tree, d)
 
 export function parseVariable(source: List[Byte], fileName: String := "input"): ParseResult[MiniCNode]
-    var state := MiniCHooks.initialState()
+    var state := MiniCHooks::initialState()
     return parseVariable(source, var state, fileName)
 
 export function parseVariable(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseVariable(toBytes(source), var state, fileName)
+    return parseVariable(source.toBytes(), var state, fileName)
 
 export function parseVariable(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseVariable(toBytes(source), fileName)
+    return parseVariable(source.toBytes(), fileName)
 
 { Parses `source` with rule `declarator`. A `cache` from an earlier parse makes it
   faster. }
@@ -625,14 +625,14 @@ export function parseDeclarator(
     return finished(var p, var tree, d)
 
 export function parseDeclarator(source: List[Byte], fileName: String := "input"): ParseResult[MiniCNode]
-    var state := MiniCHooks.initialState()
+    var state := MiniCHooks::initialState()
     return parseDeclarator(source, var state, fileName)
 
 export function parseDeclarator(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseDeclarator(toBytes(source), var state, fileName)
+    return parseDeclarator(source.toBytes(), var state, fileName)
 
 export function parseDeclarator(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseDeclarator(toBytes(source), fileName)
+    return parseDeclarator(source.toBytes(), fileName)
 
 { Parses `source` with rule `type`. A `cache` from an earlier parse makes it
   faster. }
@@ -653,14 +653,14 @@ export function parseType(
     return finished(var p, var tree, d)
 
 export function parseType(source: List[Byte], fileName: String := "input"): ParseResult[MiniCNode]
-    var state := MiniCHooks.initialState()
+    var state := MiniCHooks::initialState()
     return parseType(source, var state, fileName)
 
 export function parseType(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseType(toBytes(source), var state, fileName)
+    return parseType(source.toBytes(), var state, fileName)
 
 export function parseType(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseType(toBytes(source), fileName)
+    return parseType(source.toBytes(), fileName)
 
 { Parses `source` with rule `block`. A `cache` from an earlier parse makes it
   faster. }
@@ -681,14 +681,14 @@ export function parseBlock(
     return finished(var p, var tree, d)
 
 export function parseBlock(source: List[Byte], fileName: String := "input"): ParseResult[MiniCNode]
-    var state := MiniCHooks.initialState()
+    var state := MiniCHooks::initialState()
     return parseBlock(source, var state, fileName)
 
 export function parseBlock(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseBlock(toBytes(source), var state, fileName)
+    return parseBlock(source.toBytes(), var state, fileName)
 
 export function parseBlock(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseBlock(toBytes(source), fileName)
+    return parseBlock(source.toBytes(), fileName)
 
 { Parses `source` with rule `statement`. A `cache` from an earlier parse makes it
   faster. }
@@ -709,14 +709,14 @@ export function parseStatement(
     return finished(var p, var tree, d)
 
 export function parseStatement(source: List[Byte], fileName: String := "input"): ParseResult[MiniCNode]
-    var state := MiniCHooks.initialState()
+    var state := MiniCHooks::initialState()
     return parseStatement(source, var state, fileName)
 
 export function parseStatement(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseStatement(toBytes(source), var state, fileName)
+    return parseStatement(source.toBytes(), var state, fileName)
 
 export function parseStatement(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseStatement(toBytes(source), fileName)
+    return parseStatement(source.toBytes(), fileName)
 
 { Parses `source` with rule `expr`. A `cache` from an earlier parse makes it
   faster. }
@@ -737,14 +737,14 @@ export function parseExpr(
     return finished(var p, var tree, d)
 
 export function parseExpr(source: List[Byte], fileName: String := "input"): ParseResult[MiniCNode]
-    var state := MiniCHooks.initialState()
+    var state := MiniCHooks::initialState()
     return parseExpr(source, var state, fileName)
 
 export function parseExpr(source: String, var state: Scopes, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseExpr(toBytes(source), var state, fileName)
+    return parseExpr(source.toBytes(), var state, fileName)
 
 export function parseExpr(source: String, fileName: String := "input"): ParseResult[MiniCNode]
-    return parseExpr(toBytes(source), fileName)
+    return parseExpr(source.toBytes(), fileName)
 
 function allKinds(): TreeKinds[MiniCNodeKind, MiniCLabel, MiniCTokenKind]
     return TreeKinds(
@@ -765,7 +765,7 @@ function holds(p: State, state: Scopes, predicate: Integer): Boolean
     case predicate of
         0:
             { minic.ldb:15:41 needs `function isTypeName(view: MiniCView, state: Scopes): Boolean` in `MiniCHooks`. }
-            return MiniCHooks.isTypeName(p, state)
+            return MiniCHooks::isTypeName(p, state)
         else:
             { minic.ldb:29:15 needs `function isCast(view: MiniCView, state: Scopes): Boolean` in `MiniCHooks`. }
-            return MiniCHooks.isCast(p, state)
+            return MiniCHooks::isCast(p, state)

@@ -10,17 +10,17 @@ uses (
 
 { The number that 4 hex digits from `start` on stand for. }
 function hexCode(literal: List[Char], start: Integer): Integer
-    let digits := join(for i := start to start + 3 do "{literal[i]}")
+    let digits := (for i := start to start + 3 do "{literal[i]}").join()
     return parseInteger(digits, base: 16).value()
 
 { The value of a JSON string literal, with its quotes. }
 function unescaped(literal: String): String
-    let chars := collect(iter(literal))
+    let chars := literal.collect()
     var parts: List[String] := []
     var i := 1
-    while i < length(chars) - 1 do
+    while i < chars.length() - 1 do
         if chars[i] <> '\\' then
-            add(var parts, "{chars[i]}")
+            parts.add("{chars[i]}")
             inc(var i)
             continue
         let escape := chars[i + 1]
@@ -33,7 +33,7 @@ function unescaped(literal: String): String
                 'r': "\r"
                 't': "\t"
                 else: "{escape}"
-            add(var parts, meaning)
+            parts.add(meaning)
             continue
         var code := hexCode(chars, i)
         inc(var i, 4)
@@ -43,8 +43,8 @@ function unescaped(literal: String): String
             if low >= $DC00 and low < $E000 then
                 code := $10000 + ((code - $D800) shl 10) + (low - $DC00)
                 inc(var i, 6)
-        add(var parts, if code >= $D800 and code < $E000 then "\u{FFFD}" else "{Char(code)}")
-    return join(parts)
+        parts.add(if code >= $D800 and code < $E000 then "\u{FFFD}" else "{Char(code)}")
+    return parts.join()
 
 { `s` as a JSON string literal. }
 function jsonString(s: String): String
@@ -56,10 +56,10 @@ function jsonString(s: String): String
             '\n': "\\n"
             '\r': "\\r"
             '\t': "\\t"
-            else: if Integer(c) < 32 then "\\u{toHex(Integer(c), digits: 4)}" else "{c}"
-        add(var parts, part)
-    add(var parts, "\"")
-    return join(parts)
+            else: if Integer(c) < 32 then "\\u{Integer(c).toHex(digits: 4)}" else "{c}"
+        parts.add(part)
+    parts.add("\"")
+    return parts.join()
 
 procedure addItems(
     var parts: List[String],
@@ -68,32 +68,32 @@ procedure addItems(
     close: String,
     indent: Integer,
 )
-    add(var parts, open)
-    for i := 0 to length(items) - 1 do
-        add(var parts, if i > 0 then ",\n" else "\n")
-        add(var parts, repeated("  ", indent + 1))
+    parts.add(open)
+    for i := 0 to items.length() - 1 do
+        parts.add(if i > 0 then ",\n" else "\n")
+        parts.add("  ".repeated(indent + 1))
         addPretty(var parts, items[i], indent + 1)
-    if length(items) > 0 then
-        add(var parts, "\n{repeated("  ", indent)}")
-    add(var parts, close)
+    if items.length() > 0 then
+        parts.add("\n{"  ".repeated(indent)}")
+    parts.add(close)
 
 procedure addPretty(var parts: List[String], n: JsonNode, indent: Integer)
     case n.kind of
         Object: addItems(var parts, members(n), open: "\{", close: "}", indent: indent)
         Array: addItems(var parts, elements(n), open: "[", close: "]", indent: indent)
         Pair:
-            add(var parts, "{jsonString(unescaped(text(key(n))))}: ")
+            parts.add("{jsonString(unescaped(text(key(n))))}: ")
             addPretty(var parts, value(n), indent)
-        String: add(var parts, jsonString(unescaped(text(n))))
+        String: parts.add(jsonString(unescaped(text(n))))
         Json: addPretty(var parts, n.sons[0], indent)
-        Number, True, False, Null, Token, Error: add(var parts, text(n))
+        Number, True, False, Null, Token, Error: parts.add(text(n))
 
-let input := if length(args()) > 0 then args()[0] else "/dev/stdin"
-let result := parseJson(readAll(open(path(input)).value()).value(), fileName: input)
+let input := if args().length() > 0 then args()[0] else "/dev/stdin"
+let result := parseJson(open(path(input)).value().readAll().value(), fileName: input)
 for d in sorted(result.diagnostics) do
     writelnError(toString(d))
 if hasErrors(result.diagnostics) then
     halt(1)
 var parts: List[String] := []
 addPretty(var parts, result.tree, 0)
-writeln(join(parts))
+writeln(parts.join())

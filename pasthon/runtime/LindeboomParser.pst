@@ -160,7 +160,7 @@ function firstToken[K: Ordinal, L, T](n: ParseNode[K, L, T]): Option[ParseNode[K
 function lastToken[K: Ordinal, L, T](n: ParseNode[K, L, T]): Option[ParseNode[K, L, T]]
     if isToken(n) then
         return Some(n)
-    for i := length(n.sons) - 1 downto 0 do
+    for i := n.sons.length() - 1 downto 0 do
         if lastToken(n.sons[i]) is Some(t) then
             return Some(t)
     return None
@@ -205,10 +205,10 @@ export function escaped(s: String): String
             34: "\\\""
             39: "\\'"
             92: "\\\\"
-            else: if code < 32 or code = 127 then "\\x{toUpperCase(toHex(code, digits: 2))}" else "{c}"
-        add(var parts, part)
-    add(var parts, "\"")
-    return join(parts)
+            else: if code < 32 or code = 127 then "\\x{code.toHex(digits: 2).toUpperCase()}" else "{c}"
+        parts.add(part)
+    parts.add("\"")
+    return parts.join()
 
 procedure addLines[K: Ordinal, L: Ordinal, T: Ordinal](
     var parts: List[String],
@@ -219,19 +219,19 @@ procedure addLines[K: Ordinal, L: Ordinal, T: Ordinal](
     if isToken(n) then
         let name := names.tokens[Integer(n.token)]
         let content := text(n)
-        add(var parts, name)
-        if not startsWith(name, prefix: "'") and content <> "" then
-            add(var parts, " {escaped(content)}")
+        parts.add(name)
+        if not name.startsWith(prefix: "'") and content <> "" then
+            parts.add(" {escaped(content)}")
     else
-        add(var parts, names.nodes[Integer(n.kind)])
-    add(var parts, "\n")
-    for i := 0 to length(n.sons) - 1 do
+        parts.add(names.nodes[Integer(n.kind)])
+    parts.add("\n")
+    for i := 0 to n.sons.length() - 1 do
         let x := n.sons[i]
-        let isLast := i = length(n.sons) - 1
-        add(var parts, prefix)
-        add(var parts, if isLast then "└── " else "├── ")
+        let isLast := i = n.sons.length() - 1
+        parts.add(prefix)
+        parts.add(if isLast then "└── " else "├── ")
         if Integer(x.edge) <> 0 then
-            add(var parts, "{names.labels[Integer(x.edge)]}: ")
+            parts.add("{names.labels[Integer(x.edge)]}: ")
         addLines(var parts, x, names, prefix: if isLast then "{prefix}    " else "{prefix}│   ")
 
 { `n` as an indented tree, one node per line. }
@@ -241,7 +241,7 @@ export function treeText[K: Ordinal, L: Ordinal, T: Ordinal](
 ): String
     var parts: List[String] := []
     addLines(var parts, n, names, prefix: "")
-    return join(parts)
+    return parts.join()
 
 { ----------------------------------------------------------------------- messages }
 
@@ -251,7 +251,7 @@ function describedKind(name: String): String
 { The token found, for a message: its name, with its text unless the name says it (a
   literal, the end of the input) or the text is only white space. }
 function describedFound(name: String, content: List[Byte]): String
-    if startsWith(name, prefix: "'") or name = "EOF" or all(iter(content), b => isSpace(b)) then
+    if name.startsWith(prefix: "'") or name = "EOF" or content.all(b => isSpace(b)) then
         return describedKind(name)
     return "{describedKind(name)} {quoted(content)}"
 
@@ -259,15 +259,15 @@ function isSpace(b: Byte): Boolean
     return b = 32 or (b >= 9 and b <= 13)
 
 function expectedMessage(expected: List[String], found: String): String
-    if length(expected) = 0 then
+    if expected.length() = 0 then
         return "unexpected {found}"
     var parts := ["expected "]
-    for i := 0 to length(expected) - 1 do
+    for i := 0 to expected.length() - 1 do
         if i > 0 then
-            add(var parts, if i = length(expected) - 1 then " or " else ", ")
-        add(var parts, describedKind(expected[i]))
-    add(var parts, " but found {found}")
-    return join(parts)
+            parts.add(if i = expected.length() - 1 then " or " else ", ")
+        parts.add(describedKind(expected[i]))
+    parts.add(" but found {found}")
+    return parts.join()
 
 { ----------------------------------------------------------------------- the parser }
 
@@ -314,7 +314,7 @@ function ahead[K, L, T](p: Parser[K, L, T], k: Integer): LexerToken
     let i := p.at + k - 1
     if i < 0 then
         return LexerToken(kind: 0, start: 0, stop: 0, line: 0, column: 0)
-    return p.tokens[min(i, length(p.tokens) - 1)]
+    return p.tokens[min(i, p.tokens.length() - 1)]
 
 { The kind of token `k` ahead, where 1 is the current one, the next to match. 0 is the last
   one matched. Before the first token and after the last one is the end of the input. }
@@ -342,7 +342,7 @@ export function isOnNewLine[K, L, T](p: Parser[K, L, T]): Boolean
 export function hiddenBefore[K, L, T](p: Parser[K, L, T]): List[LexerToken]
     let stop := ahead(p, 1).start
     var low := 0
-    var high := length(p.allTokens)
+    var high := p.allTokens.length()
     while low < high do
         let middle := (low + high) div 2
         if p.allTokens[middle].start < stop then
@@ -396,11 +396,11 @@ function leaf[K, L, T](p: Parser[K, L, T]): ParseNode[K, L, T]
 
 { Adds `son` to the sons of `n`. }
 export procedure attach[K, L, T](var n: ParseNode[K, L, T], son: ParseNode[K, L, T])
-    add(var n.sons, son)
+    n.sons.add(son)
 
 export procedure attach[K, L, T](var n: ParseNode[K, L, T], son: ParseNode[K, L, T], label: L)
     son.edge := label
-    add(var n.sons, son)
+    n.sons.add(son)
 
 { Makes `n` the first son of a new node of `kind`, for an operator that follows the
   expression `n`. }
@@ -432,7 +432,7 @@ procedure report[K, L, T](var p: Parser[K, L, T])
         let found := p.tokens[p.failAt]
         var expected := for kind in p.failExpected do if kind <> 0 then kind
         if 0 in p.failExpected then
-            add(var expected, 0)
+            expected.add(0)
         let content := for i := found.start to found.stop - 1 do p.source[i]
         let message := expectedMessage(
             for kind in expected do p.tables.tokenNames[kind],
@@ -447,7 +447,7 @@ procedure report[K, L, T](var p: Parser[K, L, T])
             expected: expected,
             rules: for r in p.rules do p.tables.ruleNames[r],
         )
-        add(var p.errors, e)
+        p.errors.add(e)
         p.reportedAt := p.failAt
     p.recovering := true
     p.failAt := -1
@@ -547,15 +547,15 @@ export procedure enter[K, L, T](
     returnState: Integer,
     precedence: Integer := 0,
 )
-    add(var p.rules, rule)
-    add(var p.returnStates, returnState)
-    add(var p.precedences, precedence)
+    p.rules.add(rule)
+    p.returnStates.add(returnState)
+    p.precedences.add(precedence)
 
 { Ends the innermost rule. }
 export procedure leave[K, L, T](var p: Parser[K, L, T])
-    removeLast(var p.rules)
-    removeLast(var p.returnStates)
-    removeLast(var p.precedences)
+    p.rules.removeLast()
+    p.returnStates.removeLast()
+    p.precedences.removeLast()
 
 { ----------------------------------------------------------------------- recovery }
 
@@ -605,12 +605,12 @@ export procedure recover[K: Equatable, L, T](var p: Parser[K, L, T], var n: Pars
     var skipped := errorNode(p)
     { recovering again where the last recovery stopped, in a rule at least as deep, would
       not make progress }
-    if p.at = p.recoveredAt and length(p.rules) >= p.recoveredDepth and peek(p) <> 0 then
+    if p.at = p.recoveredAt and p.rules.length() >= p.recoveredDepth and peek(p) <> 0 then
         skip(var p, var skipped)
     while not canFollow(p) do
         skipPart(var p, var skipped)
     p.recoveredAt := p.at
-    p.recoveredDepth := length(p.rules)
+    p.recoveredDepth := p.rules.length()
     if n.kind = skipped.kind then
         n := skipped
     else
@@ -660,7 +660,7 @@ export function needsRetry[K, L, T](
     var tree: ParseNode[K, L, T],
 ): Boolean
     skipRest(var p, var tree)
-    if length(p.errors) = 0 or p.fullContext then
+    if p.errors.length() = 0 or p.fullContext then
         return false
     p := parser(p.tables, p.kinds, p.cache, p.allTokens, p.source)
     p.fullContext := true

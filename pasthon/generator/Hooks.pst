@@ -18,11 +18,11 @@ type
         export actions: List[Hook]
 
 export function isEmpty(hooks: HookList): Boolean
-    return length(hooks.predicates) = 0 and length(hooks.actions) = 0
+    return hooks.predicates.length() = 0 and hooks.actions.length() = 0
 
 { The place of the hook called `name`, or -1. }
 export function numberOf(hooks: List[Hook], name: String): Integer
-    for i := 0 to length(hooks) - 1 do
+    for i := 0 to hooks.length() - 1 do
         if hooks[i].name = name then
             return i
     return -1
@@ -37,10 +37,10 @@ export function hooksOf(g: Grammar, inLexer: Boolean): HookList
                     case e.body of
                         Predicate(name):
                             if numberOf(found.predicates, name) < 0 then
-                                add(var found.predicates, Hook(name: name, pos: e.pos))
+                                found.predicates.add(Hook(name: name, pos: e.pos))
                         Action(name):
                             if numberOf(found.actions, name) < 0 then
-                                add(var found.actions, Hook(name: name, pos: e.pos))
+                                found.actions.add(Hook(name: name, pos: e.pos))
                         else: pass
     return found
 
@@ -55,19 +55,19 @@ export function hasHooks(g: Grammar): Boolean
   `initialLexerState()`; and whether it has `restartsLine`. Their headings are found as
   `pst fmt` writes them, at the start of a line. }
 export function withHooksUnit(g: Grammar, text: String): Grammar
-    for l in toLines(text) do
-        if startsWith(l, prefix: "export function initialState(): ") then
+    for l in text.toLines() do
+        if l.startsWith(prefix: "export function initialState(): ") then
             g.parserState := typeAfter(l)
-        else if startsWith(l, prefix: "export function initialLexerState(): ") then
+        else if l.startsWith(prefix: "export function initialLexerState(): ") then
             g.lexerState := typeAfter(l)
-        else if startsWith(l, prefix: "export function restartsLine(") then
+        else if l.startsWith(prefix: "export function restartsLine(") then
             g.restartsLine := true
     return g
 
 { The type that the heading `l` of a function without parameters ends with. }
 function typeAfter(l: String): String
-    let rest := split(l, separator: "): ")[1]
-    return split(rest, separator: " ")[0]
+    let rest := l.split(separator: "): ")[1]
+    return rest.split(separator: " ")[0]
 
 { The unit with the hooks: option `hooks`, or the grammar's name and `Hooks`. }
 export function hooksUnit(g: Grammar): String

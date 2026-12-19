@@ -59,7 +59,7 @@ procedure report(
     message: String,
     syntax: Option[SyntaxError],
 )
-    add(var d.items, Diagnostic(
+    d.items.add(Diagnostic(
         fileName: d.fileName,
         severity: severity,
         pos: pos,
@@ -79,7 +79,7 @@ export procedure syntaxError(var d: Diagnostics, e: SyntaxError)
 
 { `d` with each syntax error in the words of `wording`. }
 export function reworded(d: Diagnostics, wording: function(SyntaxError): String): Diagnostics
-    for i := 0 to length(d.items) - 1 do
+    for i := 0 to d.items.length() - 1 do
         if d.items[i].syntax is Some(e) then
             d.items[i].message := wording(e)
     return d
@@ -97,7 +97,7 @@ export function hasErrors(d: Diagnostics): Boolean
 { The diagnostics in source order; those at one position as they were found. }
 export function sorted(d: Diagnostics): List[Diagnostic]
     var items := d.items
-    sort(var items, key: x => x.pos)
+    items.sort(key: x => x.pos)
     return items
 
 { `file:line:column: severity: message`. }
@@ -118,7 +118,7 @@ export function utf8Length(source: List[Byte], i: Integer): Integer
         else if first >= $F0 and first < $F5 then 4
         else 0
     )
-    if size = 0 or i + size > length(source) then
+    if size = 0 or i + size > source.length() then
         return 0
     for k := i + 1 to i + size - 1 do
         if (Integer(source[k]) and $C0) <> $80 then
@@ -137,7 +137,7 @@ export function textOf(source: List[Byte], start, stop: Integer): String
     return ofBytes(for i := start to stop - 1 do source[i])
 
 function hexByte(b: Integer): String
-    return toUpperCase(toHex(b, digits: 2))
+    return b.toHex(digits: 2).toUpperCase()
 
 { A character as it is written inside single quotes: control characters, quotes and
   backslashes as escapes. }
@@ -157,19 +157,19 @@ export function quoted(text: List[Byte], limit: Integer := 20): String
     var parts := ["'"]
     var i := 0
     var count := 0
-    while i < length(text) and count < limit do
+    while i < text.length() and count < limit do
         let size := utf8Length(text, i)
         if size = 0 then
-            add(var parts, "\\x{hexByte(Integer(text[i]))}")
+            parts.add("\\x{hexByte(Integer(text[i]))}")
         else
             for c in textOf(text, i, i + size) do
-                add(var parts, escapedChar(c))
+                parts.add(escapedChar(c))
         i := i + max(size, 1)
         inc(var count)
-    if i < length(text) then
-        add(var parts, "...")
-    add(var parts, "'")
-    return join(parts)
+    if i < text.length() then
+        parts.add("...")
+    parts.add("'")
+    return parts.join()
 
 { What is wrong with the character at offset `i` of `source`, which starts no token. }
 export function describedChar(source: List[Byte], i: Integer): String
@@ -177,7 +177,7 @@ export function describedChar(source: List[Byte], i: Integer): String
     if size = 0 then
         return "invalid UTF-8 byte 0x{hexByte(Integer(source[i]))}"
     let parts := for c in textOf(source, i, i + size) do escapedChar(c)
-    return "unexpected character '{join(parts)}'"
+    return "unexpected character '{parts.join()}'"
 
 test "diagnostics come in source order"
     var d := diagnostics("f")
@@ -197,9 +197,9 @@ test "syntax errors can be reworded"
     assert messages = ["plain", "bad x"]
 
 test "characters in messages"
-    assert quoted(toBytes("a\n'\\é")) = "'a\\n\\'\\\\é'"
+    assert quoted("a\n'\\é".toBytes()) = "'a\\n\\'\\\\é'"
     assert quoted([$61, $FF, $01]) = "'a\\xFF\\x01'"
-    assert quoted(toBytes("abcdef"), limit: 3) = "'abc...'"
+    assert quoted("abcdef".toBytes(), limit: 3) = "'abc...'"
     assert describedChar([$C3], 0) = "invalid UTF-8 byte 0xC3"
-    assert describedChar(toBytes("é"), 0) = "unexpected character 'é'"
-    assert utf8Length([$ED, $A0, $80], 0) = 0 and utf8Length(toBytes("😀"), 0) = 4
+    assert describedChar("é".toBytes(), 0) = "unexpected character 'é'"
+    assert utf8Length([$ED, $A0, $80], 0) = 0 and utf8Length("😀".toBytes(), 0) = 4

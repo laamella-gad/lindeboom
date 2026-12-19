@@ -29,15 +29,15 @@ function indentationOf(
     )
     for o in g.options do
         if o.name = "tabWidth" then
-            settings.tabWidth := getOr(parseInteger(o.value), default: 8)
+            settings.tabWidth := parseInteger(o.value).getOr(default: 8)
     for b in block.brackets do
         for text in [b.open, b.close] do
             if not (text in v.byLiteral) then
                 let message := "bracket {quotedLiteral(text)} is not used in any parser rule"
                 error(var d, b.pos, message: message)
         if b.open in v.byLiteral and b.close in v.byLiteral then
-            add(var settings.opens, v.byLiteral[b.open])
-            add(var settings.closes, v.byLiteral[b.close])
+            settings.opens.add(v.byLiteral[b.open])
+            settings.closes.add(v.byLiteral[b.close])
     return settings
 
 function quotedName(t: TokenInfo): String
@@ -54,23 +54,23 @@ function hookNumbers(nfa: LexerNfa, dfa: LexerDfa): List[Integer]
 export function lexerTables(g: Grammar, v: TokenVocabulary, var d: Diagnostics): LexerTables
     let nfa := lexerNfa(g, v)
     let dfa := lexerDfa(nfa)
-    for kind := 0 to length(v.tokens) - 1 do
+    for kind := 0 to v.tokens.length() - 1 do
         let t := v.tokens[kind]
         let isMade := t.source = TokenSource.InParserRule or t.source = TokenSource.LexerRule
         if isMade and not (kind in dfa.matched) then
             let what := if t.source = TokenSource.LexerRule then "lexer rule" else "literal"
             var message := "{what} {quotedName(t)} never produces a token"
-            if get(dfa.shadowedBy, kind) is Some(winner) then
+            if dfa.shadowedBy.get(kind) is Some(winner) then
                 let by := quotedName(v.tokens[winner])
                 message := "{message}: its input is always matched by {by}, which takes priority"
             warning(var d, t.pos, message: message)
-        else if t.source = TokenSource.LexerRule and get(dfa.caughtBy, kind) is Some(catchAll) then
+        else if t.source = TokenSource.LexerRule and dfa.caughtBy.get(kind) is Some(catchAll) then
             let by := quotedName(v.tokens[catchAll])
             let name := quotedName(t)
             let message := "lexer rule {name} never produces a one-character token: {by} takes any character first"
             warning(var d, t.pos, message: "{message}; write {by} after it")
-    let hasChanges := any(iter(nfa.accepts), a => a.change > 0)
-    let hasHooks := any(iter(nfa.accepts), a => a.hook >= 0)
+    let hasChanges := nfa.accepts.any(a => a.change > 0)
+    let hasHooks := nfa.accepts.any(a => a.hook >= 0)
     return LexerTables(
         classes: dfa.classes,
         classCount: dfa.classCount,

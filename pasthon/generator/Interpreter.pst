@@ -31,7 +31,7 @@ export function parserTables(a: GrammarAnalysis): ParserTables
 { The alternative that the current token selects. When it only follows them, what could
   have started one is expected there too. }
 function chosen(a: GrammarAnalysis, var p: P, alternatives: List[Expr]): Option[Integer]
-    for i := 0 to length(alternatives) - 1 do
+    for i := 0 to alternatives.length() - 1 do
         if peek(p) in selectors(a, alternatives[i]) then
             let first := firstOfAny(a, alternatives)
             if not (peek(p) in first) then
@@ -129,7 +129,7 @@ function extend(
     let items := elements(a.rules[r].alternatives[k])
     let label := if items[0].label <> "" then a.labelNumbers[items[0].label] else 0
     wrap(p, var n, a.alternativeKinds[r][k], label: label)
-    for x in skip(iter(items), 1) do
+    for x in items.skip(1) do
         try run(a, var p, var n, x, 0)
     return Some(Matched)
 
@@ -143,7 +143,7 @@ function runBody(
     let alternatives := a.rules[r].alternatives
     let starts := heads(a, r)
     var k := starts[0]
-    if length(starts) > 1 then
+    if starts.length() > 1 then
         let bodies := for i in starts do alternatives[i].body
         let choice := try choose(a, var p, bodies, a.ruleDecision[r])
         k := starts[choice]
@@ -183,9 +183,9 @@ export function interpret(
     cache: ref PredictionCache := predictionCache(),
 ): ParseResult[PlainNode]
     let kinds := TreeKinds(
-        nodes: for i := 0 to length(a.kinds) - 1 do i,
-        labels: for i := 0 to length(a.labels) - 1 do i,
-        tokens: for i := 0 to length(a.v.tokens) - 1 do i,
+        nodes: for i := 0 to a.kinds.length() - 1 do i,
+        labels: for i := 0 to a.labels.length() - 1 do i,
+        tokens: for i := 0 to a.v.tokens.length() - 1 do i,
     )
     var p := parser(parserTables(a), kinds, cache, tokens, source)
     var tree := runRule(a, var p, rule, level: 0, returnState: -1)

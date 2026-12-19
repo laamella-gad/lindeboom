@@ -143,7 +143,7 @@ export function parseJson(
     return finished(var p, var tree, d)
 
 export function parseJson(source: String, fileName: String := "input"): ParseResult[JsonNode]
-    return parseJson(toBytes(source), fileName)
+    return parseJson(source.toBytes(), fileName)
 
 { Parses `source` with rule `value`. A `cache` from an earlier parse makes it
   faster. }
@@ -161,7 +161,7 @@ export function parseValue(
     return finished(var p, var tree, d)
 
 export function parseValue(source: String, fileName: String := "input"): ParseResult[JsonNode]
-    return parseValue(toBytes(source), fileName)
+    return parseValue(source.toBytes(), fileName)
 
 { Parses `source` with rule `pair`. A `cache` from an earlier parse makes it
   faster. }
@@ -179,7 +179,7 @@ export function parsePair(
     return finished(var p, var tree, d)
 
 export function parsePair(source: String, fileName: String := "input"): ParseResult[JsonNode]
-    return parsePair(toBytes(source), fileName)
+    return parsePair(source.toBytes(), fileName)
 
 function allKinds(): TreeKinds[JsonNodeKind, JsonLabel, JsonTokenKind]
     return TreeKinds(

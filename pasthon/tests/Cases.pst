@@ -26,14 +26,14 @@ type
         passed: Integer
 
 function reportOf(d: Diagnostics): String
-    return join(for x in sorted(d) do "{toString(x)}\n")
+    return (for x in sorted(d) do "{toString(x)}\n").join()
 
 { `report` about a grammar without what the Nim version lacks: the tokens of hooks and
   modes. }
 function withoutNewTokens(report: String): String
     for added in [" '&',", " '@',", " MODES,"] do
-        report := join(split(report, separator: added))
-    return join(split(report, separator: ", MODES or"), separator: " or")
+        report := report.split(separator: added).join()
+    return report.split(separator: ", MODES or").join(separator: " or")
 
 { The grammar, or what is wrong with it. }
 function load(source: List[Byte]): Result[Loaded, String]
@@ -58,7 +58,7 @@ function interpreted(l: Loaded, c: TestCase, full: Boolean): String
             for t in tokens
             do "{t.line}:{t.column} {l.a.v.tokens[t.kind].name} {t.start} {t.stop} {t.hidden}\n"
         )
-        return "{join(texts)}{reportOf(d)}"
+        return "{texts.join()}{reportOf(d)}"
     let cache := predictionCache(fullContextOnly: full)
     let r := interpret(l.a, tokens, c.source, l.a.ruleNumbers[c.rule], d, cache)
     return "{reportOf(r.diagnostics)}{treeText(r.tree, treeNames(l.a))}"
@@ -79,7 +79,7 @@ procedure compareOutput(var r: Runner, c: TestCase, got: String)
 function driver(l: Loaded, runtimeDir: String): String
     let prefix := unitPrefix(l.g)
     let arms := (
-        for i := 0 to length(l.a.rules) - 1
+        for i := 0 to l.a.rules.length() - 1
         do "        \"{l.a.rules[i].name}\": show(parse{l.a.ruleNames[i]}(source))"
     )
     return """
@@ -106,28 +106,28 @@ function driver(l: Loaded, runtimeDir: String): String
                 writeln("\{t.line}:\{t.column} \{name} \{t.start} \{t.stop} \{t.hidden}")
             report(d)
 
-        for i := 0 to length(args()) div 2 - 1 do
-            let source := readAllBytes(open(path(args()[2 * i + 1])).value()).value()
+        for i := 0 to args().length() div 2 - 1 do
+            let source := open(path(args()[2 * i + 1])).value().readAllBytes().value()
             case args()[2 * i] of
-        {join(arms, separator: "\n")}
+        {arms.join(separator: "\n")}
                 else: showTokens(source)
             write("\\u\{0}")
         """
 
 procedure save(file: Path, data: List[Byte])
     let created := create(file).value()
-    _ := writeBytes(created, data).value()
-    _ := close(created).value()
+    _ := created.writeBytes(data).value()
+    _ := created.close().value()
 
 procedure save(file: Path, text: String)
-    save(file, toBytes(text))
+    save(file, text.toBytes())
 
 { Runs `cases`, all with grammar `l`, through a parser generated in `dir`. }
 procedure runGenerated(var r: Runner, l: Loaded, cases: List[TestCase], pst: Path, dir: Path)
-    let runtimeDir := sourceText(realPath(resolve(sourceDir(), rest: "../runtime")).value())
+    let runtimeDir := sourceText(sourceDir().resolve(rest: "../runtime").realPath().value())
     let prefix := unitPrefix(l.g)
-    save(resolve(dir, rest: "{prefix}Tree.pst"), text: treeUnit(l.a, "g.ldb", runtimeDir: runtimeDir))
-    save(resolve(dir, rest: "{prefix}Lexer.pst"), text: lexerUnit(
+    save(dir.resolve(rest: "{prefix}Tree.pst"), text: treeUnit(l.a, "g.ldb", runtimeDir: runtimeDir))
+    save(dir.resolve(rest: "{prefix}Lexer.pst"), text: lexerUnit(
         l.g,
         l.a.v,
         l.tables,
@@ -135,45 +135,45 @@ procedure runGenerated(var r: Runner, l: Loaded, cases: List[TestCase], pst: Pat
         runtimeDir: runtimeDir,
         hooksDir: "",
     ))
-    save(resolve(dir, rest: "{prefix}Parser.pst"), text: parserUnit(
+    save(dir.resolve(rest: "{prefix}Parser.pst"), text: parserUnit(
         l.a,
         "g.ldb",
         runtimeDir: runtimeDir,
         hooksDir: "",
     ))
-    save(resolve(dir, rest: "Driver.pst"), text: driver(l, runtimeDir))
-    let log := resolve(dir, rest: "log")
-    let driverProgram := resolve(dir, rest: "driver")
-    let build := ["build", toString(resolve(dir, rest: "Driver.pst")), "-o", toString(driverProgram)]
+    save(dir.resolve(rest: "Driver.pst"), text: driver(l, runtimeDir))
+    let log := dir.resolve(rest: "log")
+    let driverProgram := dir.resolve(rest: "driver")
+    let build := ["build", dir.resolve(rest: "Driver.pst").toString(), "-o", driverProgram.toString()]
     if run(pst, build, output: Some(log)).value() <> 0 then
         inc(var r.failures)
-        writeln("line {cases[0].line}: {readAll(open(log).value()).value()}")
+        writeln("line {cases[0].line}: {open(log).value().readAll().value()}")
         return
     var arguments: List[String] := []
-    for i := 0 to length(cases) - 1 do
-        let input := resolve(dir, rest: "input{i}")
+    for i := 0 to cases.length() - 1 do
+        let input := dir.resolve(rest: "input{i}")
         save(input, cases[i].source)
-        add(var arguments, if cases[i].kind = CaseKind.TokensCase then "-" else cases[i].rule)
-        add(var arguments, toString(input))
+        arguments.add(if cases[i].kind = CaseKind.TokensCase then "-" else cases[i].rule)
+        arguments.add(input.toString())
     let status := run(driverProgram, arguments, output: Some(log)).value()
-    let outputs := split(readAll(open(log).value()).value(), separator: "\u{0}")
+    let outputs := open(log).value().readAll().value().split(separator: "\u{0}")
     if status <> 0 then
         writeln("line {cases[0].line}: exit status {status}")
-    for i := 0 to length(cases) - 1 do
-        compareOutput(var r, cases[i], if i < length(outputs) then outputs[i] else "nothing\n")
+    for i := 0 to cases.length() - 1 do
+        compareOutput(var r, cases[i], if i < outputs.length() then outputs[i] else "nothing\n")
 
 { ----------------------------------------------------------------------- }
 
 { The directory of this program's source, from the path of the cases. }
 function sourceDir(): Path
-    return parent(realPath(path(args()[0])).value())
+    return path(args()[0]).realPath().value().parent()
 
 procedure main()
     let cases := readCases(path(args()[0])).value()
-    let option := if length(args()) > 1 then args()[1] else ""
+    let option := if args().length() > 1 then args()[1] else ""
     var r := Runner(failures: 0, passed: 0)
     var i := 0
-    while i < length(cases) do
+    while i < cases.length() do
         let loaded := load(cases[i].source)
         let report := case loaded of
             Ok(l): l.report
@@ -181,14 +181,14 @@ procedure main()
         compareOutput(var r, cases[i], report)
         var own: List[TestCase] := []
         inc(var i)
-        while i < length(cases) and cases[i].kind <> CaseKind.GrammarCase do
-            add(var own, cases[i])
+        while i < cases.length() and cases[i].kind <> CaseKind.GrammarCase do
+            own.add(cases[i])
             inc(var i)
         if loaded is Ok(l) then
             if option <> "--gen" then
                 for c in own do
                     compareOutput(var r, c, interpreted(l, c, full: option = "--full"))
-            else if length(own) > 0 then
+            else if own.length() > 0 then
                 runGenerated(var r, l, own, path(args()[2]), dir: path(args()[3]))
     writeln("{r.passed} passed, {r.failures} failed")
     if r.failures > 0 then

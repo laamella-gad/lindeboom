@@ -58,14 +58,14 @@ function byteClasses(nfa: LexerNfa): List[Integer]
     for b := 0 to 255 do
         if b > 0 and startsClass[b] then
             inc(var class)
-        add(var classes, class)
+        classes.add(class)
     return classes
 
 function walker(nfa: LexerNfa): Walker
     return Walker(
         nfa: nfa,
-        isKept: for s in nfa.states do s.accept >= 0 or any(iter(s.edges), e => e.low >= 0),
-        seenAt: for i := 0 to 2 * length(nfa.states) - 1 do 0,
+        isKept: for s in nfa.states do s.accept >= 0 or s.edges.any(e => e.low >= 0),
+        seenAt: for i := 0 to 2 * nfa.states.length() - 1 do 0,
         round: 0,
         threads: [],
     )
@@ -76,8 +76,8 @@ procedure visit(var w: Walker, t: Thread)
     w.seenAt[t] := w.round
     let state := t div 2
     if w.isKept[state] then
-        add(var w.threads, t)
-    for i := 0 to length(w.nfa.states[state].edges) - 1 do
+        w.threads.add(t)
+    for i := 0 to w.nfa.states[state].edges.length() - 1 do
         let e := w.nfa.states[state].edges[i]
         if e.low < 0 then
             visit(var w, threadTo(w.nfa, e.target, isNonGreedy: t mod 2 = 1))
@@ -88,16 +88,16 @@ function closure(var w: Walker, seeds: List[Thread]): List[Thread]
     w.threads := []
     for t in seeds do
         visit(var w, t)
-    if not any(iter(w.threads), t => t mod 2 = 1) then
+    if not w.threads.any(t => t mod 2 = 1) then
         return w.threads
     var accepted: Set[Integer] := []
     var result: List[Thread] := []
     for t in w.threads do
         let s := w.nfa.states[t div 2]
         if t mod 2 = 0 or not (s.group in accepted) then
-            add(var result, t)
+            result.add(t)
             if s.accept >= 0 then
-                add(var accepted, s.group)
+                accepted.add(s.group)
     return result
 
 { What the threads of one state accept, noting which groups win and lose. }
@@ -109,7 +109,7 @@ function acceptOf(nfa: LexerNfa, threads: List[Thread], var dfa: LexerDfa): Inte
             let group := nfa.accepts[accept].group
             if winner < 0 then
                 winner := accept
-                add(var dfa.matched, group)
+                dfa.matched.add(group)
             else if group <> nfa.accepts[winner].group and not (group in dfa.shadowedBy) then
                 dfa.shadowedBy[group] := nfa.accepts[winner].group
     return winner
@@ -129,37 +129,37 @@ function subsets(nfa: LexerNfa): LexerDfa
     var w := walker(nfa)
     var numbers: Map[List[Thread], Integer] := [:]
     var states: List[List[Thread]] := []
-    for m := 0 to length(nfa.modes) - 1 do
-        for k := 0 to length(nfa.modes[m].starts) - 1 do
+    for m := 0 to nfa.modes.length() - 1 do
+        for k := 0 to nfa.modes[m].starts.length() - 1 do
             let start := closure(var w, [2 * nfa.modes[m].starts[k]])
             let number := numberOf(var numbers, start)
-            if number = length(states) then
-                add(var states, start)
+            if number = states.length() then
+                states.add(start)
             dfa.modes[m].starts[k] := number
     { the state that the closure of each list of threads is, as many lists come back }
     var targets: Map[List[Thread], Integer] := [[]: -1]
     let none: List[Thread] := []
     var i := 0
-    while i < length(states) do
+    while i < states.length() do
         let threads := states[i]
-        add(var dfa.accepts, acceptOf(nfa, threads, var dfa))
+        dfa.accepts.add(acceptOf(nfa, threads, var dfa))
         var seeds := for c := 1 to dfa.classCount do none
         for t in threads do
             for e in nfa.states[t div 2].edges do
                 if e.low >= 0 then
                     let thread := threadTo(nfa, e.target, isNonGreedy: t mod 2 = 1)
                     for c := dfa.classes[e.low] to dfa.classes[e.high] do
-                        add(var seeds[c], thread)
+                        seeds[c].add(thread)
         for c := 0 to dfa.classCount - 1 do
-            var target := getOr(targets, seeds[c], default: -2)
+            var target := targets.getOr(seeds[c], default: -2)
             if target = -2 then
                 let next := closure(var w, seeds[c])
-                target := getOr(numbers, next, default: length(states))
-                if target = length(states) then
+                target := numbers.getOr(next, default: states.length())
+                if target = states.length() then
                     numbers[next] := target
-                    add(var states, next)
+                    states.add(next)
                 targets[seeds[c]] := target
-            add(var dfa.next, target)
+            dfa.next.add(target)
         inc(var i)
     dfa.caughtBy := caughtBy(nfa, dfa, states)
     return dfa
@@ -170,7 +170,7 @@ function groupsIn(nfa: LexerNfa, threads: List[Thread]): List[Integer]
     for t in threads do
         let accept := nfa.states[t div 2].accept
         if accept >= 0 then
-            add(var groups, nfa.accepts[accept].group)
+            groups.add(nfa.accepts[accept].group)
     return groups
 
 { For `caughtBy`: per start state, the states after one ASCII character, where a catch-all
@@ -185,15 +185,15 @@ function caughtBy(nfa: LexerNfa, dfa: LexerDfa, states: List[List[Thread]]): Map
             let after := for c := 0 to lastClass do dfa.next[start * dfa.classCount + c]
             let groupsAfter := for t in after do if t >= 0 then groupsIn(nfa, states[t]) else []
             for groups in groupsAfter do
-                if length(groups) > 0 then
+                if groups.length() > 0 then
                     let winner := groups[0]
-                    let isCatchAll := all(iter(groupsAfter), gs => winner in gs)
-                    add(var kept, winner)
-                    for i := 1 to length(groups) - 1 do
+                    let isCatchAll := groupsAfter.all(gs => winner in gs)
+                    kept.add(winner)
+                    for i := 1 to groups.length() - 1 do
                         if isCatchAll then
                             lostTo[groups[i]] := winner
                         else
-                            add(var kept, groups[i])
+                            kept.add(groups[i])
     var result: Map[Integer, Integer] := [:]
     for g, catchAll in lostTo do
         if not (g in kept) then
@@ -202,29 +202,29 @@ function caughtBy(nfa: LexerNfa, dfa: LexerDfa, states: List[List[Thread]]): Map
 
 { Removes the transitions to states from which nothing can be accepted. }
 procedure dropDeadEnds(var dfa: LexerDfa)
-    let count := length(dfa.accepts)
+    let count := dfa.accepts.length()
     let none: List[Integer] := []
     var before := for i := 1 to count do none
-    for i := 0 to length(dfa.next) - 1 do
+    for i := 0 to dfa.next.length() - 1 do
         if dfa.next[i] >= 0 then
-            add(var before[dfa.next[i]], i div dfa.classCount)
+            before[dfa.next[i]].add(i div dfa.classCount)
     var isLive := for a in dfa.accepts do a >= 0
     var todo := for s := 0 to count - 1 do if isLive[s] then s
-    while length(todo) > 0 do
-        let s := todo[length(todo) - 1]
-        removeLast(var todo)
+    while todo.length() > 0 do
+        let s := todo[todo.length() - 1]
+        todo.removeLast()
         for p in before[s] do
             if not isLive[p] then
                 isLive[p] := true
-                add(var todo, p)
-    for i := 0 to length(dfa.next) - 1 do
+                todo.add(p)
+    for i := 0 to dfa.next.length() - 1 do
         if dfa.next[i] >= 0 and not isLive[dfa.next[i]] then
             dfa.next[i] := -1
 
 { The number of `key` in `numbers`, the next one if it is new. }
 function numberOf[K: Hashable](var numbers: Map[K, Integer], key: K): Integer
-    let n := getOr(numbers, key, default: length(numbers))
-    if n = length(numbers) then
+    let n := numbers.getOr(key, default: numbers.length())
+    if n = numbers.length() then
         numbers[key] := n
     return n
 
@@ -237,21 +237,21 @@ function blocksOf(nfa: LexerNfa, dfa: LexerDfa): List[Integer]
     for a in dfa.accepts do
         var behaviour := if a < 0 then none else nfa.accepts[a]
         behaviour.group := 0
-        add(var blocks, numberOf(var initial, behaviour))
+        blocks.add(numberOf(var initial, behaviour))
     var count := 0
-    var newCount := length(initial)
+    var newCount := initial.length()
     while newCount > count do
         count := newCount
         var signatures: Map[List[Integer], Integer] := [:]
         var refined: List[Integer] := []
-        for s := 0 to length(blocks) - 1 do
+        for s := 0 to blocks.length() - 1 do
             var signature := [blocks[s]]
             for c := 0 to dfa.classCount - 1 do
                 let t := dfa.next[s * dfa.classCount + c]
-                add(var signature, if t >= 0 then blocks[t] else -1)
-            add(var refined, numberOf(var signatures, signature))
+                signature.add(if t >= 0 then blocks[t] else -1)
+            refined.add(numberOf(var signatures, signature))
         blocks := refined
-        newCount := length(signatures)
+        newCount := signatures.length()
     return blocks
 
 { `dfa` with one state per block, numbered breadth-first from the start states. }
@@ -259,28 +259,28 @@ function minimized(nfa: LexerNfa, dfa: LexerDfa): LexerDfa
     let blocks := blocksOf(nfa, dfa)
     var number: Map[Integer, Integer] := [:]
     var samples: List[Integer] := []  { a state of each block that has a number }
-    for m := 0 to length(dfa.modes) - 1 do
-        for k := 0 to length(dfa.modes[m].starts) - 1 do
+    for m := 0 to dfa.modes.length() - 1 do
+        for k := 0 to dfa.modes[m].starts.length() - 1 do
             let start := dfa.modes[m].starts[k]
             let n := numberOf(var number, blocks[start])
-            if n = length(samples) then
-                add(var samples, start)
+            if n = samples.length() then
+                samples.add(start)
             dfa.modes[m].starts[k] := n
     var next: List[Integer] := []
     var accepts: List[Integer] := []
     var i := 0
-    while i < length(samples) do
+    while i < samples.length() do
         let s := samples[i]
-        add(var accepts, dfa.accepts[s])
+        accepts.add(dfa.accepts[s])
         for c := 0 to dfa.classCount - 1 do
             let t := dfa.next[s * dfa.classCount + c]
             if t < 0 then
-                add(var next, -1)
+                next.add(-1)
             else
                 let n := numberOf(var number, blocks[t])
-                if n = length(samples) then
-                    add(var samples, t)
-                add(var next, n)
+                if n = samples.length() then
+                    samples.add(t)
+                next.add(n)
         inc(var i)
     dfa.next := next
     dfa.accepts := accepts

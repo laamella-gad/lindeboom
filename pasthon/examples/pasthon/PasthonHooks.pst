@@ -36,12 +36,12 @@ function afterSpaces(lexer: Lexer, at: Integer): Integer
 
 { Whether the line ends at `at`. }
 function isLineEnd(lexer: Lexer, at: Integer): Boolean
-    return at >= length(lexer.source) or lexer.source[at] = Byte('\n')
+    return at >= lexer.source.length() or lexer.source[at] = Byte('\n')
 
 { The offset after the comment whose text starts at `start`, or -1 if it isn't closed. }
 function commentEnd(lexer: Lexer, start: Integer): Integer
     var depth := 1
-    for at := start to length(lexer.source) - 1 do
+    for at := start to lexer.source.length() - 1 do
         case Char(lexer.source[at]) of
             '{':
                 inc(var depth)
@@ -61,7 +61,7 @@ export procedure toCommentEnd(var lexer: Lexer)
     setStop(var lexer, commentEnd(lexer, lexer.stop))
 
 export procedure toEnd(var lexer: Lexer)
-    setStop(var lexer, length(lexer.source))
+    setStop(var lexer, lexer.source.length())
 
 { An end marker, `{ end if }`, instead of a comment: first on its line but for comments, and
   alone on it. }
@@ -71,19 +71,19 @@ export function isMarker(lexer: Lexer): Boolean
     if lastToken(lexer) is Some(t) then
         if not isKind(t, PasthonTokenKind.NEWLINE) then
             return false
-    let opening := toBytes("\{ end ")
-    for i := 0 to length(opening) - 1 do
+    let opening := "\{ end ".toBytes()
+    for i := 0 to opening.length() - 1 do
         if byteAt(lexer, lexer.stop + i) <> opening[i] then
             return false
-    let start := lexer.stop + length(opening)
+    let start := lexer.stop + opening.length()
     var stop := start
-    while isLetterOrDigit(Char(byteAt(lexer, stop))) do
+    while Char(byteAt(lexer, stop)).isLetterOrDigit() do
         inc(var stop)
     let word := ofBytes(for i := start to stop - 1 do lexer.source[i])
     if word in ["function", "procedure", "record", "trait"] then
-        if byteAt(lexer, stop) = Byte(' ') and isLetter(Char(byteAt(lexer, stop + 1))) then
+        if byteAt(lexer, stop) = Byte(' ') and Char(byteAt(lexer, stop + 1)).isLetter() then
             inc(var stop)
-            while isLetterOrDigit(Char(byteAt(lexer, stop))) or byteAt(lexer, stop) = Byte('_') do
+            while Char(byteAt(lexer, stop)).isLetterOrDigit() or byteAt(lexer, stop) = Byte('_') do
                 inc(var stop)
     else if not (word in ["if", "while", "for", "case", "test", "defer", "external"]) then
         return false
@@ -95,9 +95,9 @@ export function isMarker(lexer: Lexer): Boolean
   its closing `"""`, isn't one. }
 export procedure checkBlock(var lexer: Lexer)
     setStop(var lexer, lexer.stop - 1)
-    var smallest := length(lexer.source)
+    var smallest := lexer.source.length()
     var at := lexer.stop
-    while at < length(lexer.source) do
+    while at < lexer.source.length() do
         let text := afterSpaces(lexer, at + 1)
         let indent := text - at - 1
         let quote := Byte('"')

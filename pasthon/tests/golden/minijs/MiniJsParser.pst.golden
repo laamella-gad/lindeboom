@@ -347,7 +347,7 @@ export function parseFile(
     return finished(var p, var tree, d)
 
 export function parseFile(source: String, fileName: String := "input"): ParseResult[MiniJsNode]
-    return parseFile(toBytes(source), fileName)
+    return parseFile(source.toBytes(), fileName)
 
 { Parses `source` with rule `statement`. A `cache` from an earlier parse makes it
   faster. }
@@ -365,7 +365,7 @@ export function parseStatement(
     return finished(var p, var tree, d)
 
 export function parseStatement(source: String, fileName: String := "input"): ParseResult[MiniJsNode]
-    return parseStatement(toBytes(source), fileName)
+    return parseStatement(source.toBytes(), fileName)
 
 { Parses `source` with rule `end`. A `cache` from an earlier parse makes it
   faster. }
@@ -383,7 +383,7 @@ export function parseEnd(
     return finished(var p, var tree, d)
 
 export function parseEnd(source: String, fileName: String := "input"): ParseResult[MiniJsNode]
-    return parseEnd(toBytes(source), fileName)
+    return parseEnd(source.toBytes(), fileName)
 
 { Parses `source` with rule `expr`. A `cache` from an earlier parse makes it
   faster. }
@@ -401,7 +401,7 @@ export function parseExpr(
     return finished(var p, var tree, d)
 
 export function parseExpr(source: String, fileName: String := "input"): ParseResult[MiniJsNode]
-    return parseExpr(toBytes(source), fileName)
+    return parseExpr(source.toBytes(), fileName)
 
 { Parses `source` with rule `property`. A `cache` from an earlier parse makes it
   faster. }
@@ -419,7 +419,7 @@ export function parseProperty(
     return finished(var p, var tree, d)
 
 export function parseProperty(source: String, fileName: String := "input"): ParseResult[MiniJsNode]
-    return parseProperty(toBytes(source), fileName)
+    return parseProperty(source.toBytes(), fileName)
 
 { Parses `source` with rule `template`. A `cache` from an earlier parse makes it
   faster. }
@@ -437,7 +437,7 @@ export function parseTemplate(
     return finished(var p, var tree, d)
 
 export function parseTemplate(source: String, fileName: String := "input"): ParseResult[MiniJsNode]
-    return parseTemplate(toBytes(source), fileName)
+    return parseTemplate(source.toBytes(), fileName)
 
 function allKinds(): TreeKinds[MiniJsNodeKind, MiniJsLabel, MiniJsTokenKind]
     return TreeKinds(
@@ -458,7 +458,7 @@ function holds(p: State, predicate: Integer): Boolean
     case predicate of
         0:
             { minijs.ldb:16:24 needs `function isSameLine(view: MiniJsView): Boolean` in `MiniJsHooks`. }
-            return MiniJsHooks.isSameLine(p)
+            return MiniJsHooks::isSameLine(p)
         else:
             { minijs.ldb:20:20 needs `function canEndHere(view: MiniJsView): Boolean` in `MiniJsHooks`. }
-            return MiniJsHooks.canEndHere(p)
+            return MiniJsHooks::canEndHere(p)

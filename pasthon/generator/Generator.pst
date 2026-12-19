@@ -45,13 +45,13 @@ export function stringLiteral(s: String): String
             '\n': "\\n"
             '\r': "\\r"
             '\t': "\\t"
-            else: if code < 32 or code = 127 then "\\u\{{toHex(code)}}" else "{c}"
-        add(var parts, part)
-    add(var parts, "\"")
-    return join(parts)
+            else: if code < 32 or code = 127 then "\\u\{{code.toHex()}}" else "{c}"
+        parts.add(part)
+    parts.add("\"")
+    return parts.join()
 
 procedure line(var lines: List[String], depth: Integer, text: String)
-    add(var lines, if text = "" then "" else "{repeated("    ", depth)}{text}")
+    lines.add(if text = "" then "" else "{"    ".repeated(depth)}{text}")
 
 { Adds `head`, the items with commas between them and `tail`; on lines of their own if they
   don't fit on one. }
@@ -62,15 +62,15 @@ procedure listLines(
     items: List[String],
     tail: String,
 )
-    let short := "{head}{join(items, separator: ", ")}{tail}"
-    if 4 * depth + charCount(short) <= LineWidth then
+    let short := "{head}{items.join(separator: ", ")}{tail}"
+    if 4 * depth + short.charCount() <= LineWidth then
         line(var lines, depth, text: short)
         return
     line(var lines, depth, text: head)
     var current := ""
-    for i := 0 to length(items) - 1 do
-        let item := if i < length(items) - 1 then "{items[i]}," else items[i]
-        if current <> "" and 4 * (depth + 1) + charCount(current) + 1 + charCount(item) > LineWidth then
+    for i := 0 to items.length() - 1 do
+        let item := if i < items.length() - 1 then "{items[i]}," else items[i]
+        if current <> "" and 4 * (depth + 1) + current.charCount() + 1 + item.charCount() > LineWidth then
             line(var lines, depth + 1, text: current)
             current := ""
         current := if current = "" then item else "{current} {item}"
@@ -79,14 +79,14 @@ procedure listLines(
 
 { An empty list has no type of its own, so the runtime has one. }
 procedure numberLines(var lines: List[String], name: String, numbers: List[Integer])
-    if length(numbers) = 0 then
+    if numbers.length() = 0 then
         line(var lines, 1, text: "{name} = noNumbers()")
         return
     listLines(
         var lines,
         1,
         head: "{name} = [",
-        items: for n in numbers do toString(n),
+        items: for n in numbers do n.toString(),
         tail: "]",
     )
 
@@ -117,7 +117,7 @@ procedure setLines(
     kinds: List[String],
     tail: String,
 )
-    if length(kinds) = 0 then
+    if kinds.length() = 0 then
         line(var lines, depth, text: "{head}kindSet(){tail}")
     else
         listLines(var lines, depth, head: "{head}kindSet([", items: kinds, tail: "]){tail}")
@@ -162,7 +162,7 @@ export function hookHeadings(g: Grammar): List[Pair[Hook, String]]
             let view := if inLexer then lexerView(isPredicate) else parserView(unitPrefix(g), isPredicate)
             for hook in if isPredicate then hooks.predicates else hooks.actions do
                 let heading := hookHeading(hook, isPredicate, view: view, state: state)
-                add(var result, Pair(first: hook, second: heading))
+                result.add(Pair(first: hook, second: heading))
     return result
 
 { The comment at the call of `hook`, for who gets a compiler's error there. }
@@ -176,7 +176,7 @@ function hookComment(g: Grammar, hook: Hook, grammarFile: String): String
 { ----------------------------------------------------------------------- the lexer }
 
 function numberList(numbers: List[Integer]): String
-    return "[{join(for n in numbers do toString(n), separator: ", ")}]"
+    return "[{(for n in numbers do n.toString()).join(separator: ", ")}]"
 
 { The rest of `tokenize<Name>` for a lexer with hooks, and what it calls. }
 procedure addHookedLexer(
@@ -190,28 +190,28 @@ procedure addHookedLexer(
     let hasState := stateType <> ""
     line(var lines, 1, text: "var lexer := lexer(Tables, source)")
     if hasState then
-        line(var lines, 1, text: "var state := {hooksUnit(g)}.initialLexerState()")
+        line(var lines, 1, text: "var state := {hooksUnit(g)}::initialLexerState()")
     line(var lines, 1, text: "while not isDone(lexer) do")
     let given := if hasState then "lexer, state" else "lexer"
-    let result := if length(hooks.actions) > 0 then "let hook" else "_"
-    let failing := if length(hooks.predicates) > 0 then ", failing({given})" else ""
+    let result := if hooks.actions.length() > 0 then "let hook" else "_"
+    let failing := if hooks.predicates.length() > 0 then ", failing({given})" else ""
     line(var lines, 2, text: "{result} := scan(var lexer{failing})")
     let changed := if hasState then "var lexer, var state" else "var lexer"
-    if length(hooks.actions) > 0 then
+    if hooks.actions.length() > 0 then
         line(var lines, 2, text: "case hook of")
-        for i := 0 to length(hooks.actions) - 1 do
+        for i := 0 to hooks.actions.length() - 1 do
             let hook := hooks.actions[i]
             line(var lines, 3, text: "{i}:")
             line(var lines, 4, text: hookComment(g, hook, grammarFile))
-            line(var lines, 4, text: "{unitName}.{hook.name}({changed})")
+            line(var lines, 4, text: "{unitName}::{hook.name}({changed})")
         line(var lines, 3, text: "else: pass")
     line(var lines, 2, text: "finish(var lexer, var d)")
     line(var lines, 1, text: "return finished(lexer, var d)")
-    if length(hooks.predicates) > 0 then
+    if hooks.predicates.length() > 0 then
         let parameters := if hasState then "lexer: Lexer, state: {stateType}" else "lexer: Lexer"
         for text in [
             "", "\{ The predicates of the mode that don't hold, as bits. }", "function failing({parameters}): Integer",
-            "    var bits := 0", "    let asked := predicates(lexer)", "    for i := 0 to length(asked) - 1 do",
+            "    var bits := 0", "    let asked := predicates(lexer)", "    for i := 0 to asked.length() - 1 do",
             "        if not holds({given}, asked[i]) then", "            bits := bits or (1 shl i)", "    return bits",
             "", "function holds({parameters}, predicate: Integer): Boolean",
         ] do
@@ -227,11 +227,11 @@ procedure addPredicates(
     given: String,
 )
     line(var lines, 1, text: "case predicate of")
-    for i := 0 to length(hooks.predicates) - 1 do
+    for i := 0 to hooks.predicates.length() - 1 do
         let hook := hooks.predicates[i]
-        line(var lines, 2, text: if i < length(hooks.predicates) - 1 then "{i}:" else "else:")
+        line(var lines, 2, text: if i < hooks.predicates.length() - 1 then "{i}:" else "else:")
         line(var lines, 3, text: hookComment(g, hook, grammarFile))
-        line(var lines, 3, text: "return {hooksUnit(g)}.{hook.name}({given})")
+        line(var lines, 3, text: "return {hooksUnit(g)}::{hook.name}({given})")
 
 { The source of `<Name>Lexer.pst`. `runtimeDir` is where the runtime's units are, from
   there. }
@@ -249,18 +249,18 @@ export function lexerUnit(
     var lines := unitHead("{prefix}Lexer", grammarFile)
     var own: List[String] := []
     if not isEmpty(hooks) or g.restartsLine then
-        add(var own, hooksUse(g, hooksDir))
+        own.add(hooksUse(g, hooksDir))
     if g.restartsLine then
-        add(var own, "{prefix}Tree")
+        own.add("{prefix}Tree")
     usesLines(var lines, own: own, runtime: ["Diagnostics", "Lexer"], runtimeDir: runtimeDir)
     line(var lines, 0, text: "const")
     numberLines(var lines, "Classes", tables.classes)
     numberLines(var lines, "Next", tables.next)
     numberLines(var lines, "AcceptKind", tables.acceptKind)
     numberLines(var lines, "AcceptAction", tables.acceptAction)
-    if length(tables.changes) > 0 then
+    if tables.changes.length() > 0 then
         numberLines(var lines, "Changes", tables.changes)
-    if length(tables.hooks) > 0 then
+    if tables.hooks.length() > 0 then
         numberLines(var lines, "HookNumbers", tables.hooks)
     line(var lines, 1, text: "Tables = LexerTables(")
     line(var lines, 2, text: "classes: Classes,")
@@ -286,9 +286,9 @@ export function lexerUnit(
         let mayEnd := if m.mayEnd then ", mayEnd: true" else ""
         line(var lines, 3, text: "{start}{numberList(m.starts)}{mayEnd}),")
     line(var lines, 2, text: "],")
-    if length(tables.changes) > 0 then
+    if tables.changes.length() > 0 then
         line(var lines, 2, text: "changes: Changes,")
-    if length(tables.hooks) > 0 then
+    if tables.hooks.length() > 0 then
         line(var lines, 2, text: "hooks: HookNumbers,")
     line(var lines, 1, text: ")")
     let kinds := "places in `{kindType}`"
@@ -304,19 +304,15 @@ export function lexerUnit(
     else
         addHookedLexer(var lines, g, hooks, grammarFile)
     if g.restartsLine then
-        let hook := "{hooksUnit(g)}.restartsLine"
+        let hook := "{hooksUnit(g)}::restartsLine"
         for text in [
             "",
             "\{ The kinds of token that `{hook}` says start a line again. }",
             "function restartKinds(): List[Integer]",
-            "    var kinds: List[Integer] := []",
-            "    for kind in {kindType} do",
-            "        if {hook}(kind) then",
-            "            add(var kinds, Integer(kind))",
-            "    return kinds",
+            "    return for kind in {kindType} do if {hook}(kind) then Integer(kind)",
         ] do
             line(var lines, 0, text: text)
-    return "{join(lines, separator: "\n")}\n"
+    return "{lines.join(separator: "\n")}\n"
 
 { ----------------------------------------------------------------------- matching }
 
@@ -326,7 +322,7 @@ procedure put(var w: Writer, depth: Integer, text: String)
 { The name of the constant for a set of tokens. }
 function setName(var w: Writer, kinds: KindSet): String
     if not (kinds in w.sets) then
-        w.sets[kinds] := length(w.sets) + 1
+        w.sets[kinds] := w.sets.length() + 1
     return "Set{w.sets[kinds]}"
 
 function kindName(w: Writer, kind: Integer): String
@@ -341,17 +337,17 @@ function labelOf(w: Writer, e: Expr, outer: Integer): Integer
 
 { The last argument of a prediction, with the predicates to ask for `decision`. }
 function failingArgument(w: Writer, decision: Integer): String
-    let asked := collect(iter(visiblePredicates(w.network, decision)))
-    if length(asked) = 0 then
+    let asked := visiblePredicates(w.network, decision).collect()
+    if asked.length() = 0 then
         return ""
     let state := if w.stateArgument = "" then "" else ", state"
     return ", failing: failing(p{state}, {numberList(asked)})"
 
 { Writes the block for `e`, which can match nothing and then needs a `pass`. }
 procedure writeBlock(var w: Writer, e: Expr, label: Integer, depth: Integer)
-    let before := length(w.lines)
+    let before := w.lines.length()
     writeExpr(var w, e, label, depth: depth)
-    if length(w.lines) = before then
+    if w.lines.length() = before then
         put(var w, depth, "pass")
 
 { Writes the choice between `alternatives`. `kinds` has the node kind each gives the node,
@@ -364,7 +360,7 @@ procedure writeChoice(
     label: Integer,
     depth: Integer,
 )
-    let last := length(alternatives) - 1
+    let last := alternatives.length() - 1
     if needsPrediction(w.a, alternatives) then
         put(var w, depth, "case try predict(var p, {decision}{failingArgument(w, decision)}) of")
         for i := 0 to last do
@@ -380,11 +376,11 @@ procedure writeChoice(
         for kindsHere in [selecting * first, selecting - first] do
             if not isEmpty(kindsHere) then
                 let members := for k in kindsHere do w.a.v.tokens[k].member
-                put(var w, depth + 1, "{join(members, separator: ", ")}:")
+                put(var w, depth + 1, "{members.join(separator: ", ")}:")
                 if isEmpty(kindsHere * first) and not isEmpty(first) then
                     put(var w, depth + 2, "expect(var p, {setName(var w, first)})")
                 writeAlternative(var w, alternatives[i], kinds, i, label: label, depth: depth + 2)
-    if length(collect(iter(covered))) < length(w.a.v.tokens) then
+    if covered.collect().length() < w.a.v.tokens.length() then
         let expected := setName(var w, expectedTokens(w.a, alternatives))
         put(var w, depth + 1, "else: return fail(var p, {expected})")
 
@@ -396,7 +392,7 @@ procedure writeAlternative(
     label: Integer,
     depth: Integer,
 )
-    if length(kinds) > 0 then
+    if kinds.length() > 0 then
         put(var w, depth, "n.kind := {w.prefix}NodeKind.{kinds[i]}")
         writeExpr(var w, e, label, depth: depth)
     else
@@ -468,7 +464,7 @@ procedure writeExpr(var w: Writer, e: Expr, outerLabel: Integer, depth: Integer)
         Action(name):
             let hook := w.a.hooks.actions[numberOf(w.a.hooks.actions, name)]
             put(var w, depth, hookComment(w.a.g, Hook(name: name, pos: hook.pos), w.grammarFile))
-            put(var w, depth, "{hooksUnit(w.a.g)}.{name}(p, n{w.stateArgument})")
+            put(var w, depth, "{hooksUnit(w.a.g)}::{name}(p, n{w.stateArgument})")
         else:
             let kind := kindName(w, tokenKind(w.a, e))
             put(var w, depth, "try match(var p, var n, {kind}{labelArgument(w, label)})")
@@ -482,14 +478,14 @@ procedure writeOperators(var w: Writer, i: Integer)
     let decision := w.a.loopDecision[i]
     let failing := failingArgument(w, decision)
     put(var w, 2, "case try predict(var p, {decision}, precedence: level{failing}) of")
-    for k := 0 to length(alternatives) - 1 do
+    for k := 0 to alternatives.length() - 1 do
         if isOperator(w.a, i, k) then
             let items := elements(alternatives[k])
             let kind := "{w.prefix}NodeKind.{w.a.kindMembers[w.a.alternativeKinds[i][k]]}"
             let label := labelArgument(w, labelOf(w, items[0], 0), name: "label: ")
             put(var w, 3, "{k}:")
             put(var w, 4, "wrap(p, var n, {kind}{label})")
-            for x in skip(iter(items), 1) do
+            for x in items.skip(1) do
                 writeExpr(var w, x, 0, depth: 4)
     put(var w, 3, "else: return Some(Matched)")
 
@@ -519,7 +515,7 @@ procedure writeRule(var w: Writer, i: Integer)
     let starts := heads(w.a, i)
     let bodies := for k in starts do r.alternatives[k].body
     let members := (for k in starts do if hasLabels then w.a.kindMembers[kinds[k]])
-    if length(starts) = 1 then
+    if starts.length() = 1 then
         writeAlternative(var w, bodies[0], members, 0, label: 0, depth: 1)
     else
         writeChoice(var w, bodies, members, w.a.ruleDecision[i], label: 0, depth: 1)
@@ -530,7 +526,7 @@ procedure writeRule(var w: Writer, i: Integer)
     put(var w, 0, "")
 
 procedure writeAccessors(var lines: List[String], a: GrammarAnalysis, prefix: String)
-    for i := 1 to length(a.labels) - 1 do
+    for i := 1 to a.labels.length() - 1 do
         let name := a.accessors[i]
         let label := "{prefix}Label.{a.labelMembers[i]}"
         let node := "{prefix}Node"
@@ -576,13 +572,13 @@ export function treeUnit(a: GrammarAnalysis, grammarFile: String, runtimeDir: St
     line(var lines, 0, text: "export function treeText(n: {prefix}Node): String")
     line(var lines, 1, text: "return treeText(n, {prefix}Names)")
     writeAccessors(var lines, a, prefix)
-    return "{join(lines, separator: "\n")}\n"
+    return "{lines.join(separator: "\n")}\n"
 
 { The routines that parse with each rule. }
 procedure writeEntries(var w: Writer)
     let result := "ParseResult[{w.prefix}Node]"
     let hasState := w.stateArgument <> ""
-    for i := 0 to length(w.a.rules) - 1 do
+    for i := 0 to w.a.rules.length() - 1 do
         let level := if w.a.isExpressionRule[i] then ", 0" else ""
         let name := w.a.ruleNames[i]
         let call := "rule{name}(var p{w.stateArgument}, -1{level})"
@@ -614,15 +610,15 @@ procedure writeEntries(var w: Writer)
         let given := "fileName: String := \"input\""
         if hasState then
             put(var w, 0, "export function parse{name}(source: List[Byte], {given}): {result}")
-            put(var w, 1, "var state := {hooksUnit(w.a.g)}.initialState()")
+            put(var w, 1, "var state := {hooksUnit(w.a.g)}::initialState()")
             put(var w, 1, "return parse{name}(source, var state, fileName)")
             put(var w, 0, "")
             let parameters := "source: String{w.stateParameter}, {given}"
             put(var w, 0, "export function parse{name}({parameters}): {result}")
-            put(var w, 1, "return parse{name}(toBytes(source), var state, fileName)")
+            put(var w, 1, "return parse{name}(source.toBytes(), var state, fileName)")
             put(var w, 0, "")
         put(var w, 0, "export function parse{name}(source: String, {given}): {result}")
-        put(var w, 1, "return parse{name}(toBytes(source), fileName)")
+        put(var w, 1, "return parse{name}(source.toBytes(), fileName)")
         put(var w, 0, "")
 
 { The source of `<Name>Parser.pst`, for a grammar analyzed without errors. `runtimeDir` is
@@ -645,7 +641,7 @@ export function parserUnit(
         stateArgument: if stateType = "" then "" else ", var state",
         grammarFile: grammarFile,
     )
-    for i := 0 to length(a.rules) - 1 do
+    for i := 0 to a.rules.length() - 1 do
         writeRule(var w, i)
     writeEntries(var w)
 
@@ -661,7 +657,7 @@ export function parserUnit(
     put(var w, 1, ")")
     put(var w, 0, "")
 
-    if length(a.hooks.predicates) > 0 then
+    if a.hooks.predicates.length() > 0 then
         let parameters := if stateType = "" then "p: State" else "p: State, state: {stateType}"
         let given := if stateType = "" then "p" else "p, state"
         for text in [
@@ -709,21 +705,21 @@ export function parserUnit(
     stringArgument(var lines, "ruleNames", strings: for r in a.rules do r.name)
     line(var lines, 2, text: "follows: [")
     for kinds in a.ruleFollow do
-        setLines(var lines, 3, head: "", kinds: for k in kinds do toString(k), tail: ",")
+        setLines(var lines, 3, head: "", kinds: for k in kinds do k.toString(), tail: ",")
     line(var lines, 2, text: "],")
     line(var lines, 2, text: "network: decodedNetwork(States, Decisions, Rules),")
     if lineTokens(a) is Some(t) then
         let kinds := "newline: {t.newline}, indent: {t.indent}, dedent: {t.dedent}"
         line(var lines, 2, text: "lines: Some(LineTokens(")
         line(var lines, 3, text: "{kinds},")
-        let rules := for r in t.lineRules do toString(r)
+        let rules := for r in t.lineRules do r.toString()
         setLines(var lines, 3, head: "lineRules: ", kinds: rules, tail: ",")
         line(var lines, 2, text: ")),")
     line(var lines, 1, text: ")")
     line(var lines, 0, text: "")
     lines := concat(lines, w.lines)
-    removeLast(var lines)
-    return "{join(lines, separator: "\n")}\n"
+    lines.removeLast()
+    return "{lines.join(separator: "\n")}\n"
 
 procedure stringArgument(var lines: List[String], name: String, strings: List[String])
     let items := for s in strings do stringLiteral(s)

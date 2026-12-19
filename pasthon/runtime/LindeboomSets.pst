@@ -27,25 +27,25 @@ export function kindSet[T: Ordinal](kinds: List[T]): KindSet
 export procedure add(var set: KindSet, kind: Integer)
     requires kind >= 0
     let word := kind shr 6
-    while length(set.words) <= word do
-        add(var set.words, 0)
+    while set.words.length() <= word do
+        set.words.add(0)
     set.words[word] := set.words[word] or (1 shl (kind and 63))
 
 { Adds all of `other` to `set`. }
 export procedure include(var set: KindSet, other: KindSet)
-    for i := 0 to length(other.words) - 1 do
-        if i < length(set.words) then
+    for i := 0 to other.words.length() - 1 do
+        if i < set.words.length() then
             set.words[i] := set.words[i] or other.words[i]
         else
-            add(var set.words, other.words[i])
+            set.words.add(other.words[i])
 
 procedure dropZeros(var set: KindSet)
-    while length(set.words) > 0 and set.words[length(set.words) - 1] = 0 do
-        removeLast(var set.words)
+    while set.words.length() > 0 and set.words[set.words.length() - 1] = 0 do
+        set.words.removeLast()
 
 function contains(set: KindSet, kind: Integer): Boolean
     let word := kind shr 6
-    return word < length(set.words) and ((set.words[word] shr (kind and 63)) and 1) = 1
+    return word < set.words.length() and ((set.words[word] shr (kind and 63)) and 1) = 1
 
 { The union. }
 function plus(a, b: KindSet): KindSet
@@ -55,7 +55,7 @@ function plus(a, b: KindSet): KindSet
 { What is in `a` and not in `b`. }
 function minus(a, b: KindSet): KindSet
     var set := a
-    for i := 0 to min(length(a.words), length(b.words)) - 1 do
+    for i := 0 to min(a.words.length(), b.words.length()) - 1 do
         set.words[i] := set.words[i] and not b.words[i]
     dropZeros(var set)
     return set
@@ -63,13 +63,13 @@ function minus(a, b: KindSet): KindSet
 { The intersection. }
 function times(a, b: KindSet): KindSet
     var set := kindSet()
-    for i := 0 to min(length(a.words), length(b.words)) - 1 do
-        add(var set.words, a.words[i] and b.words[i])
+    for i := 0 to min(a.words.length(), b.words.length()) - 1 do
+        set.words.add(a.words[i] and b.words[i])
     dropZeros(var set)
     return set
 
 export function isEmpty(set: KindSet): Boolean
-    return length(set.words) = 0
+    return set.words.length() = 0
 
 { Whether every kind in `a` is in `b`. }
 export function isSubset(a, b: KindSet): Boolean
@@ -80,7 +80,7 @@ export function iter(set: KindSet): KindSetIter
     return KindSetIter(set: set, kind: 0)
 
 export function next(var it: KindSetIter): Option[Integer]
-    while it.kind < 64 * length(it.set.words) do
+    while it.kind < 64 * it.set.words.length() do
         let kind := it.kind
         inc(var it.kind)
         if kind in it.set then
@@ -91,7 +91,7 @@ test "sets of kinds"
     let a := kindSet([1, 70, 3])
     let b := kindSet([3, 200])
     assert 70 in a and not (2 in a) and not (500 in a)
-    assert collect(iter(a + b)) = [1, 3, 70, 200]
+    assert (a + b).collect() = [1, 3, 70, 200]
     assert a * b = kindSet([3])
     assert b - kindSet([200]) = kindSet([3])
     assert isEmpty(a - a) and a - a = kindSet()

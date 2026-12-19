@@ -22,47 +22,47 @@ type
 
 { `text` without the line ends at its end. }
 function trimEnd(text: String): String
-    var stop := byteLength(text)
-    while stop > 0 and endsWith(slice(text, 0, stop), suffix: "\n") do
+    var stop := text.byteLength()
+    while stop > 0 and text.slice(0, stop).endsWith(suffix: "\n") do
         dec(var stop)
-    return slice(text, 0, stop)
+    return text.slice(0, stop)
 
 procedure save(file: Path, text: String)
     let created := create(file).value()
-    _ := writeAll(created, text).value()
-    _ := close(created).value()
+    _ := created.writeAll(text).value()
+    _ := created.close().value()
 
 function load(file: Path): String
-    return readAll(open(file).value()).value()
+    return open(file).value().readAll().value()
 
 { What the tool prints for the current case and input. }
 function printed(r: Runner): String
     { as a user would, from the directory of the grammar, so that the paths are short }
     let arguments := ["parse", "--tree", "T.ldb", "input"]
-    save(resolve(r.dir, rest: "input"), text: r.input)
-    let log := resolve(r.dir, rest: "log")
+    save(r.dir.resolve(rest: "input"), text: r.input)
+    let log := r.dir.resolve(rest: "log")
     let status := run(r.lindeboom, arguments, output: Some(log), directory: Some(r.dir)).value()
     assert status >= 0 and status <= 2, "{r.caseName}: exit status {status}"
     var shown: List[String] := []
-    for text in split(load(log), separator: "\n") do
+    for text in load(log).split(separator: "\n") do
         { where the cache is and what it calls a parser isn't the same everywhere }
-        let plain := replace(text, target: "\\", replacement: "/")
-        let at := getOr(find(plain, part: "/TParser.pst:"), default: 0)
-        add(var shown, if at > 0 then slice(text, at + 1, byteLength(text)) else text)
-    return join(shown, separator: "\n")
+        let plain := text.replace(target: "\\", replacement: "/")
+        let at := plain.find(part: "/TParser.pst:").getOr(default: 0)
+        shown.add(if at > 0 then text.slice(at + 1, text.byteLength()) else text)
+    return shown.join(separator: "\n")
 
 { Uses a part of a case. The result is what the part should be. }
 function used(var r: Runner, kind: String, text: String): String
     case kind of
         "grammar":
-            save(resolve(r.dir, rest: "T.ldb"), text: "{text}\n")
-            save(resolve(r.dir, rest: "THooks.pst"), text: "unit THooks\n")
+            save(r.dir.resolve(rest: "T.ldb"), text: "{text}\n")
+            save(r.dir.resolve(rest: "THooks.pst"), text: "unit THooks\n")
         "hooks":
             let units := """
                 LindeboomLexer from "../../pasthon/runtime",
                 LindeboomParser from "../../pasthon/runtime", TTree
                 """
-            save(resolve(r.dir, rest: "THooks.pst"), text: "unit THooks\n\nuses (\n{units}\n)\n\n{text}\n")
+            save(r.dir.resolve(rest: "THooks.pst"), text: "unit THooks\n\nuses (\n{units}\n)\n\n{text}\n")
         "input": r.input := text
         "output":
             let got := trimEnd(printed(r))
@@ -78,8 +78,8 @@ function used(var r: Runner, kind: String, text: String): String
 procedure main()
     let casesFile := path(args()[0])
     var r := Runner(
-        lindeboom: realPath(path(args()[1])).value(),
-        dir: realPath(path(args()[2])).value(),
+        lindeboom: path(args()[1]).realPath().value(),
+        dir: path(args()[2]).realPath().value(),
         caseName: "",
         input: "",
         passed: 0,
@@ -88,31 +88,31 @@ procedure main()
     var result: List[String] := []
     var part: List[String] := []
     var kind := ""
-    for line in concat(split(trimEnd(load(casesFile)), separator: "\n"), [CaseMark]) do
-        let isMark := startsWith(line, prefix: CaseMark) or startsWith(line, prefix: PartMark)
+    for line in concat(trimEnd(load(casesFile)).split(separator: "\n"), [CaseMark]) do
+        let isMark := line.startsWith(prefix: CaseMark) or line.startsWith(prefix: PartMark)
         if not isMark then
-            add(var part, line)
+            part.add(line)
             continue
-        let isCase := startsWith(line, prefix: CaseMark)
+        let isCase := line.startsWith(prefix: CaseMark)
         if kind <> "" then
             { the line between two cases isn't part of one }
-            if isCase and length(part) > 0 and part[length(part) - 1] = "" then
-                removeLast(var part)
-            let text := used(var r, kind, text: join(part, separator: "\n"))
+            if isCase and part.length() > 0 and part[part.length() - 1] = "" then
+                part.removeLast()
+            let text := used(var r, kind, text: part.join(separator: "\n"))
             if text <> "" then
-                add(var result, text)
+                result.add(text)
             if isCase then
-                add(var result, "")
+                result.add("")
         else
             result := concat(result, part)
         part := []
-        kind := if isCase then "" else slice(line, byteLength(PartMark), byteLength(line))
+        kind := if isCase then "" else line.slice(PartMark.byteLength(), line.byteLength())
         if isCase then
-            r.caseName := slice(line, byteLength(CaseMark), byteLength(line))
-        add(var result, line)
-    removeLast(var result)
-    if length(args()) > 3 then
-        save(casesFile, text: "{trimEnd(join(result, separator: "\n"))}\n")
+            r.caseName := line.slice(CaseMark.byteLength(), line.byteLength())
+        result.add(line)
+    result.removeLast()
+    if args().length() > 3 then
+        save(casesFile, text: "{trimEnd(result.join(separator: "\n"))}\n")
     else
         writeln("{r.passed} passed, {r.failed} failed")
         halt(if r.failed > 0 then 1 else 0)

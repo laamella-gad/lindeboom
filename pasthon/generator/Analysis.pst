@@ -106,7 +106,7 @@ const
 { Every kind but the end of the input and those that are always skipped or hidden. }
 function visibleTokens(g: Grammar, v: TokenVocabulary): KindSet
     var kinds := kindSet()
-    for kind := 0 to length(v.tokens) - 1 do
+    for kind := 0 to v.tokens.length() - 1 do
         let t := v.tokens[kind]
         case t.source of
             InParserRule, Declared: add(var kinds, kind)
@@ -116,7 +116,7 @@ function visibleTokens(g: Grammar, v: TokenVocabulary): KindSet
                     for command in a.commands do
                         if command.kind = LexerCommandKind.TokenType then
                             made := v.byName[command.argument]
-                    if all(iter(a.commands), c => c.kind = LexerCommandKind.TokenType) then
+                    if a.commands.all(c => c.kind = LexerCommandKind.TokenType) then
                         add(var kinds, made)
             EndOfInput: pass
     return kinds
@@ -132,7 +132,7 @@ function isSingleToken(e: Expr): Boolean
     return case e.body of
         Literal(_): true
         TokenRef(_): true
-        Sequence(items): length(items) = 1 and items[0].label = "" and isSingleToken(items[0])
+        Sequence(items): items.length() = 1 and items[0].label = "" and isSingleToken(items[0])
         else: false
 
 { Whether `e` matches one token out of a set: `.`, `~x` or `(A | B)`. }
@@ -140,7 +140,7 @@ export function isTokenSet(e: Expr): Boolean
     return case e.body of
         Wildcard: true
         Negation(_): true
-        Choice(items): all(iter(items), x => x.label = "" and isSingleToken(x))
+        Choice(items): items.all(x => x.label = "" and isSingleToken(x))
         else: false
 
 { The tokens that a token or set of tokens matches. }
@@ -166,8 +166,8 @@ export function tokensOf(a: GrammarAnalysis, e: Expr): KindSet
 function findEmpty(var a: GrammarAnalysis, e: Expr): Boolean
     let inner := for x in parts(e) do findEmpty(var a, x)
     let result := case e.body of
-        Sequence(_): all(iter(inner), x => x)
-        Choice(_): any(iter(inner), x => x)
+        Sequence(_): inner.all(x => x)
+        Choice(_): inner.any(x => x)
         Optional(_): true
         Predicate(_): true
         Action(_): true
@@ -207,7 +207,7 @@ procedure findFirstSets(var a: GrammarAnalysis)
     var changed := true
     while changed do
         changed := false
-        for i := 0 to length(a.rules) - 1 do
+        for i := 0 to a.rules.length() - 1 do
             var isEmpty := false
             for alternative in a.rules[i].alternatives do
                 if findEmpty(var a, alternative.body) then
@@ -218,7 +218,7 @@ procedure findFirstSets(var a: GrammarAnalysis)
     changed := true
     while changed do
         changed := false
-        for i := 0 to length(a.rules) - 1 do
+        for i := 0 to a.rules.length() - 1 do
             var first := kindSet()
             for alternative in a.rules[i].alternatives do
                 include(var first, other: findFirst(var a, alternative.body))
@@ -241,7 +241,7 @@ procedure findFollow(a: GrammarAnalysis, e: Expr, follow: KindSet, var f: Follow
         return
     case e.body of
         Sequence(items):
-            for i := length(items) - 1 downto 0 do
+            for i := items.length() - 1 downto 0 do
                 let x := items[i]
                 findFollow(a, x, follow, var f)
                 follow := if a.canBeEmpty[x.id] then follow + a.first[x.id] else a.first[x.id]
@@ -265,7 +265,7 @@ function followSets(a: GrammarAnalysis, startRules: Boolean): FollowSets
     )
     while f.changed do
         f.changed := false
-        for i := 0 to length(a.rules) - 1 do
+        for i := 0 to a.rules.length() - 1 do
             for alternative in a.rules[i].alternatives do
                 findFollow(a, alternative.body, f.rules[i], var f)
     return f
@@ -313,7 +313,7 @@ function isSelf(e: Expr, rule: String): Boolean
 
 { The precedence of alternative `k` of rule `r`. }
 function levelOf(a: GrammarAnalysis, r, k: Integer): Integer
-    return length(a.rules[r].alternatives) - k
+    return a.rules[r].alternatives.length() - k
 
 { Whether alternative `k` of rule `r` extends an expression. }
 export function isOperator(a: GrammarAnalysis, r, k: Integer): Boolean
@@ -321,16 +321,16 @@ export function isOperator(a: GrammarAnalysis, r, k: Integer): Boolean
 
 { The alternatives that can start rule `r`. }
 export function heads(a: GrammarAnalysis, r: Integer): List[Integer]
-    let count := length(a.rules[r].alternatives)
+    let count := a.rules[r].alternatives.length()
     return for k := 0 to count - 1 do if not isOperator(a, r, k) then k
 
 { The tokens that can extend an expression of rule `r`. }
 export function operatorTokens(a: GrammarAnalysis, r: Integer): KindSet
     var kinds := kindSet()
     let alternatives := a.rules[r].alternatives
-    for k := 0 to length(alternatives) - 1 do
+    for k := 0 to alternatives.length() - 1 do
         if isOperator(a, r, k) then
-            for x in skip(iter(elements(alternatives[k])), 1) do
+            for x in elements(alternatives[k]).skip(1) do
                 include(var kinds, other: a.first[x.id])
                 if not a.canBeEmpty[x.id] then
                     break
@@ -339,16 +339,15 @@ export function operatorTokens(a: GrammarAnalysis, r: Integer): KindSet
 procedure classifyRule(var a: GrammarAnalysis, i: Integer, var d: Diagnostics)
     let r := a.rules[i]
     var hasHead := false
-    for k := 0 to length(r.alternatives) - 1 do
+    for k := 0 to r.alternatives.length() - 1 do
         let alternative := r.alternatives[k]
         let items := elements(alternative)
-        var last := length(items) - 1
+        var last := items.length() - 1
         while last > 0 and isHook(items[last]) do
             dec(var last)
         let isLeading := last >= 0 and isSelf(items[0], r.name)
         let isTrailing := last > 0 and isSelf(items[last], r.name)
-        add(
-            var a.shapes[i],
+        a.shapes[i].add(
             (
                 if isLeading and isTrailing then Shape.Binary
                 else if isLeading then Shape.Suffix
@@ -360,7 +359,7 @@ procedure classifyRule(var a: GrammarAnalysis, i: Integer, var d: Diagnostics)
             { a left-associative operator's right operand binds tighter }
             let step := if isLeading and not alternative.isRightAssoc then 1 else 0
             a.operandLevel[items[last].id] := levelOf(a, i, k) + step
-        if isLeading and all(skip(iter(items), 1), x => a.canBeEmpty[x.id]) then
+        if isLeading and items.skip(1).all(x => a.canBeEmpty[x.id]) then
             let problem := "can match empty input after the leading '{r.name}'"
             let message := "rule '{r.name}': alternative {k + 1} {problem}"
             error(var d, alternative.pos, message: message)
@@ -372,11 +371,11 @@ procedure classifyRule(var a: GrammarAnalysis, i: Integer, var d: Diagnostics)
         error(var d, r.pos, message: "left-recursive rule '{r.name}' can match empty input")
 
 procedure classify(var a: GrammarAnalysis, var d: Diagnostics)
-    for i := 0 to length(a.rules) - 1 do
+    for i := 0 to a.rules.length() - 1 do
         let r := a.rules[i]
         for alternative in r.alternatives do
             let items := elements(alternative)
-            if length(items) > 0 and isSelf(items[0], r.name) then
+            if items.length() > 0 and isSelf(items[0], r.name) then
                 a.isExpressionRule[i] := true
         if a.isExpressionRule[i] then
             classifyRule(var a, i, var d)
@@ -392,7 +391,7 @@ procedure addLeftCalls(a: GrammarAnalysis, e: Expr, var calls: List[Integer])
                 if not a.canBeEmpty[x.id] then
                     break
         RuleRef(name):
-            add(var calls, a.ruleNumbers[name])
+            calls.add(a.ruleNumbers[name])
         Negation(_): pass
         else:
             for x in parts(e) do
@@ -403,7 +402,7 @@ function leftCycle(calls: List[List[Integer]], start: Integer): List[Integer]
     var caller := for _ in calls do -1
     var queue := [start]
     var i := 0
-    while i < length(queue) do
+    while i < queue.length() do
         let r := queue[i]
         inc(var i)
         for c in calls[r] do
@@ -411,26 +410,26 @@ function leftCycle(calls: List[List[Integer]], start: Integer): List[Integer]
                 var path := [start]
                 var x := r
                 while x <> start do
-                    insert(var path, 0, x)
+                    path.insert(0, x)
                     x := caller[x]
-                insert(var path, 0, start)
+                path.insert(0, start)
                 return path
             if caller[c] < 0 then
                 caller[c] := r
-                add(var queue, c)
+                queue.add(c)
     return []
 
 { Reports left recursion that isn't that of an expression rule. }
 procedure checkLeftRecursion(a: GrammarAnalysis, var d: Diagnostics)
     var calls: List[List[Integer]] := []
-    for i := 0 to length(a.rules) - 1 do
+    for i := 0 to a.rules.length() - 1 do
         var called: List[Integer] := []
         for k in heads(a, i) do
             addLeftCalls(a, a.rules[i].alternatives[k].body, var called)
-        add(var calls, called)
-    for i := 0 to length(a.rules) - 1 do
+        calls.add(called)
+    for i := 0 to a.rules.length() - 1 do
         let cycle := leftCycle(calls, i)
-        if length(cycle) > 0 then
+        if cycle.length() > 0 then
             var path := ""
             for r in cycle do
                 path := if path = "" then a.rules[r].name else "{path} -> {a.rules[r].name}"
@@ -440,11 +439,11 @@ procedure checkLeftRecursion(a: GrammarAnalysis, var d: Diagnostics)
 { ----------------------------------------------------------------------- the network }
 
 function newState(var a: GrammarAnalysis): Integer
-    add(var a.states, [])
-    return length(a.states) - 1
+    a.states.add([])
+    return a.states.length() - 1
 
 procedure addEdge(var a: GrammarAnalysis, from: Integer, edge: AtnEdge)
-    add(var a.states[from], edge)
+    a.states[from].add(edge)
 
 procedure addEpsilon(var a: GrammarAnalysis, from, target: Integer, level: Integer := -1)
     let edge := AtnEdge(
@@ -471,8 +470,8 @@ function addDecision(
         numbers: numbers,
         levels: levels,
     )
-    add(var a.decisions, decision)
-    return length(a.decisions) - 1
+    a.decisions.add(decision)
+    return a.decisions.length() - 1
 
 { Adds each of `bodies` between states of its own, from `from` to `target`, and the
   decision between them. }
@@ -487,7 +486,7 @@ function addChoice(
     for body in bodies do
         let entry := newState(var a)
         let exit := newState(var a)
-        add(var entries, entry)
+        entries.add(entry)
         addEpsilon(var a, from, entry)
         addExpr(var a, body, entry, exit, rule: rule)
         addEpsilon(var a, exit, target)
@@ -501,10 +500,10 @@ procedure addSequence(
     target: Integer,
     rule: Integer,
 )
-    if length(items) = 0 then
+    if items.length() = 0 then
         addEpsilon(var a, from, target)
-    for i := 0 to length(items) - 1 do
-        let next := if i = length(items) - 1 then target else newState(var a)
+    for i := 0 to items.length() - 1 do
+        let next := if i = items.length() - 1 then target else newState(var a)
         addExpr(var a, items[i], from, next, rule: rule)
         from := next
 
@@ -573,30 +572,30 @@ procedure addExpressionRule(var a: GrammarAnalysis, i: Integer, start, stop: Int
     let alternatives := a.rules[i].alternatives
     let loop := newState(var a)
     let bodies := for k in heads(a, i) do alternatives[k].body
-    if length(bodies) = 1 then
+    if bodies.length() = 1 then
         addExpr(var a, bodies[0], start, loop, rule: i)
-    else if length(bodies) > 1 then
+    else if bodies.length() > 1 then
         let decision := addChoice(var a, bodies, start, loop, rule: i)
         a.ruleDecision[i] := decision
     addEpsilon(var a, loop, stop)
     var entries: List[Integer] := []
     var numbers: List[Integer] := []
     var levels: List[Integer] := []
-    for k := 0 to length(alternatives) - 1 do
+    for k := 0 to alternatives.length() - 1 do
         if isOperator(a, i, k) then
             let entry := newState(var a)
             let exit := newState(var a)
             let level := levelOf(a, i, k)
-            add(var entries, entry)
-            add(var numbers, k)
-            add(var levels, level)
+            entries.add(entry)
+            numbers.add(k)
+            levels.add(level)
             addEpsilon(var a, loop, entry, level: level)
-            let rest := collect(skip(iter(elements(alternatives[k])), 1))
+            let rest := elements(alternatives[k]).skip(1).collect()
             addSequence(var a, rest, entry, exit, rule: i)
             addEpsilon(var a, exit, loop)
-    add(var entries, stop)
-    add(var numbers, LoopExit)
-    add(var levels, -1)
+    entries.add(stop)
+    numbers.add(LoopExit)
+    levels.add(-1)
     let decision := addDecision(
         var a,
         loop,
@@ -608,14 +607,14 @@ procedure addExpressionRule(var a: GrammarAnalysis, i: Integer, start, stop: Int
     a.loopDecision[i] := decision
 
 procedure buildNetwork(var a: GrammarAnalysis)
-    for i := 0 to length(a.rules) - 1 do
+    for i := 0 to a.rules.length() - 1 do
         let start := newState(var a)
         let stop := newState(var a)
-        add(var a.ranges, AtnRule(start: start, stop: stop))
+        a.ranges.add(AtnRule(start: start, stop: stop))
         let alternatives := a.rules[i].alternatives
         if a.isExpressionRule[i] then
             addExpressionRule(var a, i, start, stop)
-        else if length(alternatives) = 1 then
+        else if alternatives.length() = 1 then
             addExpr(var a, alternatives[0].body, start, stop, rule: i)
         else
             let bodies := for x in alternatives do x.body
@@ -625,7 +624,7 @@ procedure buildNetwork(var a: GrammarAnalysis)
 { ----------------------------------------------------------------------- names }
 
 function countOf(counts: LabelCounts, label: String): LabelCount
-    return getOr(counts, label, default: LabelCount(least: 0, most: 0))
+    return counts.getOr(label, default: LabelCount(least: 0, most: 0))
 
 { The counts of two parts of a node, one after the other. }
 procedure addCounts(var counts: LabelCounts, other: LabelCounts)
@@ -650,7 +649,7 @@ function eitherCounts(a, b: LabelCounts): LabelCounts
 function countLabels(e: Expr, outer: String): LabelCounts
     let label := if e.label <> "" then e.label else outer
     var counts: LabelCounts := [:]
-    if isTokenSet(e) or length(parts(e)) = 0 then
+    if isTokenSet(e) or parts(e).length() = 0 then
         let isSon := case e.body of
             Sequence(_): false
             else: not isHook(e)
@@ -660,7 +659,7 @@ function countLabels(e: Expr, outer: String): LabelCounts
     case e.body of
         Choice(items):
             counts := countLabels(items[0], label)
-            for x in skip(iter(items), 1) do
+            for x in items.skip(1) do
                 counts := eitherCounts(counts, countLabels(x, label))
         Optional(x):
             counts := eitherCounts(counts, countLabels(x.inner, label))
@@ -686,10 +685,10 @@ procedure nameLabels(
             if e.label in ReservedLabels then
                 let problem := "clashes with the parse tree API; choose another name"
                 error(var d, e.pos, message: "label '{e.label}' {problem}")
-            a.labelNumbers[e.label] := length(a.labels)
-            add(var a.labels, e.label)
-            add(var a.labelMembers, memberName(e.label, var members))
-            add(var a.accessors, routineName(e.label, var accessors))
+            a.labelNumbers[e.label] := a.labels.length()
+            a.labels.add(e.label)
+            a.labelMembers.add(memberName(e.label, var members))
+            a.accessors.add(routineName(e.label, var accessors))
 
 procedure nameParts(var a: GrammarAnalysis, var d: Diagnostics)
     var kindNumbers: Map[String, Integer] := [:]
@@ -698,23 +697,23 @@ procedure nameParts(var a: GrammarAnalysis, var d: Diagnostics)
     var labelMembers: Set[String] := ["Unlabelled"]
     var accessors: Set[String] := []
     for name in ReservedLabels do
-        add(var accessors, name)
+        accessors.add(name)
     var counts: Map[Integer, LabelCounts] := [:]  { of each node kind }
     for r in a.rules do
-        add(var a.ruleNames, memberName(r.name, var ruleNames))
+        a.ruleNames.add(memberName(r.name, var ruleNames))
         var kinds: List[Integer] := []
         for alternative in r.alternatives do
             let name := if alternative.label <> "" then alternative.label else r.name
             if not (name in kindNumbers) then
-                kindNumbers[name] := length(a.kinds)
-                add(var a.kinds, name)
-                add(var a.kindMembers, memberName(name, var kindMembers))
+                kindNumbers[name] := a.kinds.length()
+                a.kinds.add(name)
+                a.kindMembers.add(memberName(name, var kindMembers))
             let kind := kindNumbers[name]
-            add(var kinds, kind)
+            kinds.add(kind)
             nameLabels(var a, alternative.body, var labelMembers, var accessors, var d)
             let added := countLabels(alternative.body, "")
             counts[kind] := if kind in counts then eitherCounts(counts[kind], added) else added
-        add(var a.alternativeKinds, kinds)
+        a.alternativeKinds.add(kinds)
     a.labelUses := for _ in a.labels do LabelUse.Always
     for _, kindCounts in counts do
         for label, n in kindCounts do
@@ -769,7 +768,7 @@ export function analyzed(g: Grammar, v: TokenVocabulary, var d: Diagnostics): Gr
         ruleDecision: for _ in rules do -1,
         loopDecision: for _ in rules do -1,
     )
-    for i := 0 to length(rules) - 1 do
+    for i := 0 to rules.length() - 1 do
         a.ruleNumbers[rules[i].name] := i
     findFirstSets(var a)
     let follow := followSets(a, startRules: true)
@@ -791,7 +790,7 @@ function endsWithLine(a: GrammarAnalysis, e: Expr, lineEnds: KindSet, rules: Lis
         return isSubset(tokensOf(a, e), lineEnds)
     case e.body of
         Sequence(items):
-            for i := length(items) - 1 downto 0 do
+            for i := items.length() - 1 downto 0 do
                 let x := items[i]
                 if not (x.body is Predicate(_)) and not (x.body is Action(_)) then
                     if not endsWithLine(a, x, lineEnds, rules) then
@@ -802,7 +801,7 @@ function endsWithLine(a: GrammarAnalysis, e: Expr, lineEnds: KindSet, rules: Lis
         RuleRef(name): return rules[a.ruleNumbers[name]]
         Literal(_): return isSubset(tokensOf(a, e), lineEnds)
         TokenRef(_): return isSubset(tokensOf(a, e), lineEnds)
-        else: return all(iter(parts(e)), x => endsWithLine(a, x, lineEnds, rules))
+        else: return parts(e).all(x => endsWithLine(a, x, lineEnds, rules))
 
 { The rules that always end with a token in `lineEnds`. }
 function rulesEndingIn(a: GrammarAnalysis, lineEnds: KindSet): KindSet
@@ -810,13 +809,13 @@ function rulesEndingIn(a: GrammarAnalysis, lineEnds: KindSet): KindSet
     var changed := true
     while changed do
         changed := false
-        for i := 0 to length(a.rules) - 1 do
+        for i := 0 to a.rules.length() - 1 do
             if ends[i] then
                 for alternative in a.rules[i].alternatives do
                     if not endsWithLine(a, alternative.body, lineEnds, rules: ends) then
                         ends[i] := false
                         changed := true
-    return kindSet(for i := 0 to length(ends) - 1 do if ends[i] then i)
+    return kindSet(for i := 0 to ends.length() - 1 do if ends[i] then i)
 
 { The layout tokens, if the grammar wants the parser to recover by lines. }
 export function lineTokens(a: GrammarAnalysis): Option[LineTokens]

@@ -19,16 +19,16 @@ export function isKeyword(name: String): Boolean
 function withFirst(s: String, change: function(Char): Char): String
     var parts: List[String] := []
     for c in s do
-        add(var parts, if length(parts) = 0 then "{change(c)}" else "{c}")
-    return join(parts)
+        parts.add(if parts.length() = 0 then "{change(c)}" else "{c}")
+    return parts.join()
 
 { `ifStmt` -> `IfStmt`. }
 export function capitalized(s: String): String
-    return withFirst(s, c => toUpperCase(c))
+    return withFirst(s, c => c.toUpperCase())
 
 { `IfStmt` -> `ifStmt`. }
 export function uncapitalized(s: String): String
-    return withFirst(s, c => toLowerCase(c))
+    return withFirst(s, c => c.toLowerCase())
 
 { `base`, with a number if it is in `used` already. Adds the result to `used`. }
 export function uniqueName(base: String, var used: Set[String]): String
@@ -37,12 +37,12 @@ export function uniqueName(base: String, var used: Set[String]): String
     while name in used do
         name := "{base}{n}"
         inc(var n)
-    add(var used, name)
+    used.add(name)
     return name
 
 { The name of an enum member for `name`. `This` is a keyword. }
 export function memberName(name: String, var used: Set[String]): String
-    add(var used, "This")
+    used.add("This")
     return uniqueName(capitalized(name), var used)
 
 { The name of a routine for `name`. }

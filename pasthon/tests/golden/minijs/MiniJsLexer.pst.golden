@@ -269,7 +269,7 @@ export function tokenizeMiniJs(source: List[Byte], var d: Diagnostics): List[Lex
 function failing(lexer: Lexer): Integer
     var bits := 0
     let asked := predicates(lexer)
-    for i := 0 to length(asked) - 1 do
+    for i := 0 to asked.length() - 1 do
         if not holds(lexer, asked[i]) then
             bits := bits or (1 shl i)
     return bits
@@ -278,4 +278,4 @@ function holds(lexer: Lexer, predicate: Integer): Boolean
     case predicate of
         else:
             { minijs.ldb:45:17 needs `function canStartRegex(lexer: Lexer): Boolean` in `MiniJsHooks`. }
-            return MiniJsHooks.canStartRegex(lexer)
+            return MiniJsHooks::canStartRegex(lexer)

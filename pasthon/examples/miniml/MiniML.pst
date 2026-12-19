@@ -31,10 +31,8 @@ type
     Closure = record
         definition: MiniMLNode
         variables: List[Binding]
-    Number = wrapper
-        value: Integer
-    Truth = wrapper
-        value: Boolean
+    Number = distinct Integer
+    Truth = distinct Boolean
     Value = Number | Truth | Closure
     Binding = record
         name: String
@@ -92,7 +90,7 @@ function typeOf(types: Map[String, Type], whole: MiniMLNode): Result[Type, Failu
     let n := bare(whole)
     case n.kind of
         Var:
-            if get(types, text(n)) is Some(t) then
+            if types.get(text(n)) is Some(t) then
                 return Ok(t)
             return failure(n, "unknown variable '{text(n)}'")
         True, False:
@@ -150,14 +148,14 @@ function applied(op: MiniMLTokenKind, a, b: Integer): Value
         else: return Truth(a < b)
 
 procedure define(var values: List[Binding], name: String, value: Value)
-    add(var values, Binding(name: name, value: value))
+    values.add(Binding(name: name, value: value))
 
 { The value of an expression that has a type. }
 function valueOf(values: List[Binding], whole: MiniMLNode): Result[Value, Failure]
     let n := bare(whole)
     case n.kind of
         Var:
-            for i := length(values) - 1 downto 0 do
+            for i := values.length() - 1 downto 0 do
                 if values[i].name = text(n) then
                     return Ok(values[i].value)
             return failure(n, "unknown variable '{text(n)}'")
@@ -195,7 +193,7 @@ function run(var s: Session, command: MiniMLNode): Result[String, Failure]
     let v := try valueOf(s.values, value(command))
     var name := "-"
     if command.kind = MiniMLNodeKind.Definition then
-        name := text(MiniMLTree.name(command))
+        name := text(MiniMLTree::name(command))
         s.types[name] := t
         define(var s.values, name, v)
     return Ok("{name} : {typeText(t)} = {valueText(v)}")
@@ -216,25 +214,25 @@ procedure execute(var s: Session, source, fileName: String)
                 return
 
 procedure readCommands(var s: Session)
-    let interactive := isTerminal(Stream.Input)
+    let interactive := Stream.Input.isTerminal()
     if interactive then
         writeln("miniML -- programming languages zoo\nType Ctrl-D to exit")
     var pending := ""
     while true do
         if interactive then
             write(if pending = "" then "miniML> " else "      > ")
-        if getOr(readln(), default: None) is Some(line) then
+        if readln().getOr(default: None) is Some(line) then
             pending := "{pending}{line}\n"
-            if find(pending, part: ";;") is Some(_) then
+            if pending.find(part: ";;") is Some(_) then
                 execute(var s, pending, fileName: "stdin")
                 pending := ""
         else
             break
-    if trim(pending) <> "" then
+    if pending.trim() <> "" then
         execute(var s, pending, fileName: "stdin")
 
 var session := Session(types: [:], values: [])
 for file in args() do
-    execute(var session, readAll(open(path(file)).value()).value(), fileName: file)
-if length(args()) = 0 then
+    execute(var session, open(path(file)).value().readAll().value(), fileName: file)
+if args().length() = 0 then
     readCommands(var session)

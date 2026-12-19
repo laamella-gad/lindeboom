@@ -914,7 +914,7 @@ WS : [ \n]+ -> skip ;
 C : '/*' .*? '*/' -> channel(HIDDEN) ;
 ----- hooks
 export function isDocumented(view: TView): Boolean
-    return length(hiddenBefore(view)) > 0
+    return hiddenBefore(view).length() > 0
 ----- input
 a /*x*/ b c
 ----- output

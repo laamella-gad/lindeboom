@@ -20,7 +20,7 @@ const
 
 function load(rules: String): Loaded
     var d := diagnostics("test.ldb")
-    let g := readGrammar(toBytes("grammar T;\n{rules}{LexerRules}"), var d).value()
+    let g := readGrammar("grammar T;\n{rules}{LexerRules}".toBytes(), var d).value()
     checkGrammar(g, var d)
     let v := vocabulary(g)
     let tables := lexerTables(g, v, var d)
@@ -34,7 +34,7 @@ function parse(
     cache: ref PredictionCache := predictionCache(),
 ): ParseResult[PlainNode]
     var d := diagnostics("input")
-    let source := toBytes(input)
+    let source := input.toBytes()
     return interpret(l.a, tokenize(l.tables, source, var d), source, 0, d, cache)
 
 { The prediction work of parsing each of `inputs` in turn with one cache. }
@@ -45,11 +45,11 @@ function warmWork(rules: String, inputs: List[String]): List[Integer]
     for input in inputs do
         let before := predictionWork(cache)
         assert not hasErrors(parse(l, input, cache).diagnostics)
-        add(var work, predictionWork(cache) - before)
+        work.add(predictionWork(cache) - before)
     return work
 
 function kindNumber(l: Loaded, name: String): Integer
-    for i := 0 to length(l.a.v.tokens) - 1 do
+    for i := 0 to l.a.v.tokens.length() - 1 do
         if l.a.v.tokens[i].name = name then
             return i
     assert false, "no token {name}"
@@ -62,7 +62,7 @@ test "nested choices with the same prefix take polynomial work"
     var previous := 0
     for depth in [9, 18, 36] do
         let cache := predictionCache()
-        let input := "{repeated("x ", depth)}{repeated("y ", depth - 1)}"
+        let input := "{"x ".repeated(depth)}{"y ".repeated(depth - 1)}"
         assert not hasErrors(parse(l, input, cache).diagnostics)
         assert previous = 0 or predictionWork(cache) <= 8 * previous
         previous := predictionWork(cache)
@@ -72,20 +72,20 @@ test "an ambiguous loop takes linear work"
     var previous := 0
     for size in [16, 32, 64] do
         let cache := predictionCache()
-        assert not hasErrors(parse(l, "{repeated("x ", size)}z", cache).diagnostics)
+        assert not hasErrors(parse(l, "{"x ".repeated(size)}z", cache).diagnostics)
         assert previous = 0 or 2 * predictionWork(cache) <= 5 * previous
         previous := predictionWork(cache)
 
 test "a warm cache needs no work"
     let pair := "p q x p q y "
-    let lists := [repeated(pair, 50), repeated(pair, 50), repeated(pair, 500)]
+    let lists := [pair.repeated(50), pair.repeated(50), pair.repeated(500)]
     let work := warmWork("s : a* ;\na : ID ID 'x' | ID ID 'y' ;", lists)
     assert work[0] < 100 and work[1] = 0 and work[2] = 0
 
 test "leaving a rule and an operator loop stay local"
     let empty := warmWork("s : (a ID ';')* ;\na : ID | ;", ["p q ; r ;", "p q ; r ; s t ; u ;"])
     assert empty[1] = 0
-    let long := "1{repeated(" * 2 + 3 + +", 33)}"
+    let long := "1{" * 2 + 3 + +".repeated(33)}"
     let rules := "e : e '*' e | e '+' e | e '+' '+' | INT ;"
     assert warmWork(rules, ["1 * 2 + 3 + + * 4", long, long])[2] = 0
 
@@ -103,9 +103,9 @@ test "full context leaves nothing in the cache"
     let cache := predictionCache()
     var stacks: List[Integer] := []
     for depth in [2, 3, 20] do
-        let input := "{repeated("(", depth)} @ 34 abc {repeated(")", depth)}"
+        let input := "{"(".repeated(depth)} @ 34 abc {")".repeated(depth)}"
         assert not hasErrors(parse(l, input, cache).diagnostics)
-        add(var stacks, cachedStacks(cache))
+        stacks.add(cachedStacks(cache))
     assert fullContextPredictions(cache) = 3
     assert stacks[1] = stacks[0] and stacks[2] = stacks[0]
 
@@ -127,7 +127,7 @@ test "a syntax error is kept as data"
 function words(e: SyntaxError): String
     if not e.hasToken then
         return "bad character {e.text}"
-    return "wanted {length(e.expected)} kinds in {e.rules[length(e.rules) - 1]}, got {e.text}"
+    return "wanted {e.expected.length()} kinds in {e.rules[e.rules.length() - 1]}, got {e.text}"
 
 test "a program can word the syntax errors"
     let d := reworded(parse(load("s : '(' ID ')' ;"), "( $ 1 )").diagnostics, words)

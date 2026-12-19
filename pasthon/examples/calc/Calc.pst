@@ -27,13 +27,13 @@ function value(n: CalcNode): Real
             let xs := operands(n)
             let operators := ops(n)
             var total := value(xs[0])
-            for i := 0 to length(operators) - 1 do
+            for i := 0 to operators.length() - 1 do
                 total := applied(operators[i].token, total, value(xs[i + 1]))
             return total
         Num, Token, Error:
             return parseReal(text(n)).value()
 
-let result := parseCalc(join(args(), separator: " "), fileName: "expression")
+let result := parseCalc(args().join(separator: " "), fileName: "expression")
 for d in sorted(result.diagnostics) do
     writeln(toString(d))
 if hasErrors(result.diagnostics) then

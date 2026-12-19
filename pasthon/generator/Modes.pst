@@ -44,7 +44,7 @@ procedure addIncluded(g: Grammar, name: String, var found: List[String])
             for t in item.tokens do
                 let isMode := not t.isLiteral and not item.isTransition and t.name in names
                 if isMode and not (t.name in found) then
-                    add(var found, t.name)
+                    found.add(t.name)
                     addIncluded(g, t.name, var found)
 
 { Whether `t` is the end of the input, as in `on EOF -> pop`. }
@@ -55,14 +55,14 @@ export function isEndOfInput(t: ModeToken): Boolean
 function allowsEnd(g: Grammar, name: String): Boolean
     if modeNamed(g, name) is Some(m) then
         for item in m.items do
-            if item.isTransition and any(iter(item.tokens), t => isEndOfInput(t)) then
+            if item.isTransition and item.tokens.any(t => isEndOfInput(t)) then
                 return true
     return false
 
 function kindOf(v: TokenVocabulary, t: ModeToken): Option[Integer]
     if isEndOfInput(t) then
         return None
-    return if t.isLiteral then get(v.byLiteral, t.name) else get(v.byName, t.name)
+    return if t.isLiteral then v.byLiteral.get(t.name) else v.byName.get(t.name)
 
 { The kinds that mode `name` names itself; with `onlyRules`, not those of its `on`. }
 function ownKinds(g: Grammar, v: TokenVocabulary, name: String, onlyRules: Boolean): KindSet
@@ -83,7 +83,7 @@ function defaultKinds(g: Grammar, v: TokenVocabulary): KindSet
             let includesDefault := DefaultMode in includedModes(g, m.name)
             include(var taken, other: ownKinds(g, v, m.name, onlyRules: includesDefault))
     var kinds := kindSet()
-    for kind := 0 to length(v.tokens) - 1 do
+    for kind := 0 to v.tokens.length() - 1 do
         let source := v.tokens[kind].source
         if source = TokenSource.InParserRule or source = TokenSource.LexerRule then
             add(var kinds, kind)
@@ -101,7 +101,7 @@ procedure addChanges(
         for item in m.items do
             if item.isTransition then
                 var change := 1
-                for i := 0 to length(names) - 1 do
+                for i := 0 to names.length() - 1 do
                     if names[i] = item.target then
                         change := 2 + i
                 for t in item.tokens do
@@ -118,10 +118,10 @@ export function modeContents(g: Grammar, v: TokenVocabulary): List[ModeContent]
         if name = DefaultMode or DefaultMode in included then
             include(var kinds, other: defaultKinds(g, v))
         { the mode's own changes are the last, so that they count }
-        for i := length(included) - 1 downto 0 do
+        for i := included.length() - 1 downto 0 do
             include(var kinds, other: ownKinds(g, v, included[i], onlyRules: false))
             addChanges(g, v, included[i], var changes)
         addChanges(g, v, name, var changes)
-        let mayEnd := allowsEnd(g, name) or any(iter(included), m => allowsEnd(g, m))
-        add(var result, ModeContent(kinds: kinds, changes: changes, mayEnd: mayEnd))
+        let mayEnd := allowsEnd(g, name) or included.any(m => allowsEnd(g, m))
+        result.add(ModeContent(kinds: kinds, changes: changes, mayEnd: mayEnd))
     return result

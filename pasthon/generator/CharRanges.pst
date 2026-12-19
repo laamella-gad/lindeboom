@@ -16,26 +16,26 @@ function codeRange(low, high: Integer): CodeRange
 
 { `ranges` in order, with those that overlap or touch joined. }
 export function normalized(ranges: List[CodeRange]): List[CodeRange]
-    sort(var ranges, key: r => r.low)
+    ranges.sort(key: r => r.low)
     var result: List[CodeRange] := []
     for r in ranges do
-        let last := length(result) - 1
+        let last := result.length() - 1
         if last >= 0 and r.low <= result[last].high + 1 then
             result[last].high := max(result[last].high, r.high)
         else
-            add(var result, r)
+            result.add(r)
     return result
 
 function withoutSurrogates(ranges: List[CodeRange]): List[CodeRange]
     var result: List[CodeRange] := []
     for r in ranges do
         if r.high < FirstSurrogate or r.low > LastSurrogate then
-            add(var result, r)
+            result.add(r)
         else
             if r.low < FirstSurrogate then
-                add(var result, codeRange(r.low, FirstSurrogate - 1))
+                result.add(codeRange(r.low, FirstSurrogate - 1))
             if r.high > LastSurrogate then
-                add(var result, codeRange(LastSurrogate + 1, r.high))
+                result.add(codeRange(LastSurrogate + 1, r.high))
     return result
 
 { The characters not in `ranges`, which are normalized. }
@@ -44,10 +44,10 @@ export function complement(ranges: List[CodeRange]): List[CodeRange]
     var low := 0
     for r in ranges do
         if r.low > low then
-            add(var result, codeRange(low, r.low - 1))
+            result.add(codeRange(low, r.low - 1))
         low := r.high + 1
     if low <= MaxCode then
-        add(var result, codeRange(low, MaxCode))
+        result.add(codeRange(low, MaxCode))
     return withoutSurrogates(result)
 
 function encoded(code: Integer): List[Integer]
@@ -82,7 +82,7 @@ procedure splitRange(low, high: Integer, var result: List[List[CodeRange]])
                 return
     let a := encoded(low)
     let b := encoded(high)
-    add(var result, for i := 0 to length(a) - 1 do codeRange(a[i], b[i]))
+    result.add(for i := 0 to a.length() - 1 do codeRange(a[i], b[i]))
 
 { Sequences of byte ranges that together match exactly the UTF-8 of the characters in
   `ranges`. }
@@ -103,4 +103,4 @@ test "byte ranges"
     let all := utf8Sequences(complement([]))
     assert all[0] = [codeRange(0, $7F)]
     assert all[1] = [codeRange($C2, $DF), codeRange($80, $BF)]
-    assert length(all) = 9
+    assert all.length() = 9

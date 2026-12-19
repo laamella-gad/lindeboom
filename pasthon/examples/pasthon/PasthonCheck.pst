@@ -9,13 +9,13 @@ uses (
 )
 
 function load(file: String): String
-    return readAll(open(path(file)).value()).value()
+    return open(path(file)).value().readAll().value()
 
 { With `--comments`, it prints where the comments are instead. }
 let showComments := args()[0] = "--comments"
-let rest := if showComments then for i := 1 to length(args()) - 1 do args()[i] else args()
+let rest := if showComments then for i := 1 to args().length() - 1 do args()[i] else args()
 let isList := rest[0] = "--list"
-let paths := if isList then split(load(rest[1]), separator: "\n") else rest
+let paths := if isList then load(rest[1]).split(separator: "\n") else rest
 let cache := predictionCache()  { shared by the files, which makes all but the first faster }
 for path in paths do
     if path = "" then

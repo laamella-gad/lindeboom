@@ -15,8 +15,8 @@ export function initialState(): Scopes
 
 { Whether `name` is a type: the innermost scope that has it says so. }
 function isType(state: Scopes, name: String): Boolean
-    for i := length(state.open) - 1 downto 0 do
-        if get(state.open[i], name) is Some(answer) then
+    for i := state.open.length() - 1 downto 0 do
+        if state.open[i].get(name) is Some(answer) then
             return answer
     return false
 
@@ -33,10 +33,10 @@ export function isCast(view: MiniCView, state: Scopes): Boolean
 
 export procedure openScope(view: MiniCView, n: MiniCNode, var state: Scopes)
     let scope: Map[String, Boolean] := [:]
-    add(var state.open, scope)
+    state.open.add(scope)
 
 export procedure closeScope(view: MiniCView, n: MiniCNode, var state: Scopes)
-    removeLast(var state.open)
+    state.open.removeLast()
 
 { The name in the declarator of `n`, which can be missing after a syntax error. }
 procedure declare(n: MiniCNode, var state: Scopes, isType: Boolean)
@@ -44,7 +44,7 @@ procedure declare(n: MiniCNode, var state: Scopes, isType: Boolean)
         if x.kind = MiniCNodeKind.Declarator then
             for y in x.sons do
                 if isToken(y, MiniCTokenKind.ID) then
-                    state.open[length(state.open) - 1][text(y)] := isType
+                    state.open[state.open.length() - 1][text(y)] := isType
 
 export procedure declareType(view: MiniCView, n: MiniCNode, var state: Scopes)
     declare(n, var state, isType: true)

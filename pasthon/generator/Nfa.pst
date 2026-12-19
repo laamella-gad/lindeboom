@@ -59,11 +59,11 @@ type
 
 function newState(var b: Builder, isNonGreedy: Boolean := false): Integer
     let state := NfaState(edges: [], accept: -1, isNonGreedy: isNonGreedy, group: b.group)
-    add(var b.nfa.states, state)
-    return length(b.nfa.states) - 1
+    b.nfa.states.add(state)
+    return b.nfa.states.length() - 1
 
 procedure addEdge(var b: Builder, state: Integer, edge: NfaEdge)
-    add(var b.nfa.states[state].edges, edge)
+    b.nfa.states[state].edges.add(edge)
 
 procedure addEpsilon(var b: Builder, from, target: Integer)
     addEdge(var b, from, NfaEdge(target: target, low: -1, high: -1))
@@ -90,8 +90,8 @@ function addChars(var b: Builder, state: Integer, ranges: List[CodeRange]): Inte
     let stop := newState(var b)
     for sequence in utf8Sequences(ranges) do
         var current := state
-        for i := 0 to length(sequence) - 1 do
-            let next := if i = length(sequence) - 1 then stop else newState(var b)
+        for i := 0 to sequence.length() - 1 do
+            let next := if i = sequence.length() - 1 then stop else newState(var b)
             let bytes := sequence[i]
             addEdge(var b, current, NfaEdge(target: next, low: bytes.low, high: bytes.high))
             current := next
@@ -165,7 +165,7 @@ function addExpr(var b: Builder, e: Expr, state: Integer): Integer
             return stop
         Negation(inner):
             let stop := addChars(var b, state, charsOf(e))
-            if all(iter(charsOf(inner)), r => r.high < $80) then
+            if charsOf(inner).all(r => r.high < $80) then
                 addRawByte(var b, state, stop)
             return stop
         else:
@@ -178,7 +178,7 @@ procedure accept(
     action: TokenAction,
     hook: Integer := -1,
 )
-    b.nfa.states[state].accept := length(b.nfa.accepts)
+    b.nfa.states[state].accept := b.nfa.accepts.length()
     let accepted := Accept(
         kind: kind,
         action: action,
@@ -186,7 +186,7 @@ procedure accept(
         change: b.change,
         hook: hook,
     )
-    add(var b.nfa.accepts, accepted)
+    b.nfa.accepts.add(accepted)
 
 { The numbers of the predicates of `a`, which stand at its start. }
 function predicatesOf(b: Builder, a: Alternative): List[Integer]
@@ -233,7 +233,7 @@ function addMode(
     for kind in mode.kinds do
         let t := v.tokens[kind]
         b.group := kind
-        b.change := getOr(mode.changes, kind, default: 0)
+        b.change := mode.changes.getOr(kind, default: 0)
         let first := newState(var b)
         addEpsilon(var b, start, first)
         if t.source = TokenSource.InParserRule then
@@ -241,7 +241,7 @@ function addMode(
             accept(var b, last, kind: kind, action: TokenAction.Emit)
         else
             for a in b.g.rules[t.rule].alternatives do
-                if not any(iter(predicatesOf(b, a)), p => p in failing) then
+                if not predicatesOf(b, a).any(p => p in failing) then
                     addLexerAlternative(var b, v, a, kind, state: first)
     return start
 
@@ -253,7 +253,7 @@ function modePredicates(b: Builder, v: TokenVocabulary, mode: ModeContent): List
             for a in b.g.rules[v.tokens[kind].rule].alternatives do
                 for p in predicatesOf(b, a) do
                     add(var found, p)
-    return collect(iter(found))
+    return found.collect()
 
 { An NFA for `g`, in which `checkGrammar` found no errors. }
 export function lexerNfa(g: Grammar, v: TokenVocabulary): LexerNfa
@@ -265,16 +265,16 @@ export function lexerNfa(g: Grammar, v: TokenVocabulary): LexerNfa
         group: 0,
         change: 0,
     )
-    for i := 0 to length(g.rules) - 1 do
+    for i := 0 to g.rules.length() - 1 do
         b.rules[g.rules[i].name] := i
     for mode in modeContents(g, v) do
         let predicates := modePredicates(b, v, mode)
         var starts: List[Integer] := []
-        for bits := 0 to (1 shl length(predicates)) - 1 do
+        for bits := 0 to (1 shl predicates.length()) - 1 do
             var failing := kindSet()
-            for i := 0 to length(predicates) - 1 do
+            for i := 0 to predicates.length() - 1 do
                 if ((bits shr i) and 1) = 1 then
                     add(var failing, predicates[i])
-            add(var starts, addMode(var b, v, mode, failing))
-        add(var b.nfa.modes, LexerMode(predicates: predicates, starts: starts, mayEnd: mode.mayEnd))
+            starts.add(addMode(var b, v, mode, failing))
+        b.nfa.modes.add(LexerMode(predicates: predicates, starts: starts, mayEnd: mode.mayEnd))
     return b.nfa

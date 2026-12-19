@@ -122,7 +122,7 @@ export function parseToplevel(
     return finished(var p, var tree, d)
 
 export function parseToplevel(source: String, fileName: String := "input"): ParseResult[CalcVarNode]
-    return parseToplevel(toBytes(source), fileName)
+    return parseToplevel(source.toBytes(), fileName)
 
 { Parses `source` with rule `expression`. A `cache` from an earlier parse makes it
   faster. }
@@ -140,7 +140,7 @@ export function parseExpression(
     return finished(var p, var tree, d)
 
 export function parseExpression(source: String, fileName: String := "input"): ParseResult[CalcVarNode]
-    return parseExpression(toBytes(source), fileName)
+    return parseExpression(source.toBytes(), fileName)
 
 function allKinds(): TreeKinds[CalcVarNodeKind, CalcVarLabel, CalcVarTokenKind]
     return TreeKinds(

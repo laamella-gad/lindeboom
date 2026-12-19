@@ -78,50 +78,50 @@ export function quotedLiteral(text: String): String
             '\n': "\\n"
             '\r': "\\r"
             '\t': "\\t"
-            else: if code < 32 or code = 127 then "\\u{toUpperCase(toHex(code, digits: 4))}" else "{c}"
-        add(var parts, part)
-    add(var parts, "'")
-    return join(parts)
+            else: if code < 32 or code = 127 then "\\u{code.toHex(digits: 4).toUpperCase()}" else "{c}"
+        parts.add(part)
+    parts.add("'")
+    return parts.join()
 
 { `if` -> `If`, `**` -> `StarStar`, `é` -> `U00E9`, `2x` -> `N2x`. }
 function literalName(text: String): String
     var parts: List[String] := []
     var inWord := false
     for c in text do
-        let isWord := Integer(c) < 128 and (isLetterOrDigit(c) or c = '_')
+        let isWord := Integer(c) < 128 and (c.isLetterOrDigit() or c = '_')
         if isWord then
-            let startsWithDigit := length(parts) = 0 and not isAsciiLetter(c)
+            let startsWithDigit := parts.length() = 0 and not c.isAsciiLetter()
             if startsWithDigit then
-                add(var parts, "N")
-            add(var parts, if inWord then "{c}" else "{toUpperCase(c)}")
+                parts.add("N")
+            parts.add(if inWord then "{c}" else "{c.toUpperCase()}")
         else
-            let code := toUpperCase(toHex(Integer(c), digits: 4))
-            add(var parts, getOr(PunctuationNames, c, default: "U{code}"))
+            let code := Integer(c).toHex(digits: 4).toUpperCase()
+            parts.add(PunctuationNames.getOr(c, default: "U{code}"))
         inWord := isWord
-    return join(parts)
+    return parts.join()
 
 { The literal a lexer rule consists of, "" if it is anything more. }
 function onlyLiteral(r: Rule): String
-    if not r.isLexer or r.isFragment or length(r.alternatives) <> 1 then
+    if not r.isLexer or r.isFragment or r.alternatives.length() <> 1 then
         return ""
     let a := r.alternatives[0]
-    if length(a.commands) > 0 or length(elements(a)) <> 1 then
+    if a.commands.length() > 0 or elements(a).length() <> 1 then
         return ""
     return case elements(a)[0].body of
         Literal(text): text
         else: ""
 
 procedure addToken(var v: TokenVocabulary, t: TokenInfo)
-    add(var v.tokens, t)
+    v.tokens.add(t)
 
 { Names of rules and declared tokens come first, so a literal that would clash with one
   gets a number. }
 procedure nameMembers(var v: TokenVocabulary)
     var used: Set[String] := []
-    for i := 0 to length(v.tokens) - 1 do
+    for i := 0 to v.tokens.length() - 1 do
         if v.tokens[i].source <> TokenSource.InParserRule then
             v.tokens[i].member := memberName(v.tokens[i].name, var used)
-    for i := 0 to length(v.tokens) - 1 do
+    for i := 0 to v.tokens.length() - 1 do
         if v.tokens[i].source = TokenSource.InParserRule then
             v.tokens[i].member := memberName(literalName(v.tokens[i].text), var used)
 
@@ -144,7 +144,7 @@ export function vocabulary(g: Grammar): TokenVocabulary
                 for e in allExprs(a.body) do
                     if e.body is Literal(text) then
                         if not (text in aliases) and not (text in v.byLiteral) then
-                            v.byLiteral[text] := length(v.tokens)
+                            v.byLiteral[text] := v.tokens.length()
                             let t := TokenInfo(
                                 name: quotedLiteral(text),
                                 member: "",
@@ -153,10 +153,10 @@ export function vocabulary(g: Grammar): TokenVocabulary
                                 pos: e.pos,
                             )
                             addToken(var v, t)
-    for i := 0 to length(g.rules) - 1 do
+    for i := 0 to g.rules.length() - 1 do
         let r := g.rules[i]
         if r.isLexer and not r.isFragment then
-            v.byName[r.name] := length(v.tokens)
+            v.byName[r.name] := v.tokens.length()
             let t := TokenInfo(
                 name: r.name,
                 member: "",
@@ -166,7 +166,7 @@ export function vocabulary(g: Grammar): TokenVocabulary
             )
             addToken(var v, t)
     for t in g.tokens do
-        v.byName[t.value] := length(v.tokens)
+        v.byName[t.value] := v.tokens.length()
         addToken(var v, TokenInfo(
             name: t.value,
             member: "",

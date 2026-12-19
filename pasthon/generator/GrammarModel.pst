@@ -6,12 +6,10 @@ uses LindeboomDiagnostics from "../runtime", Strings
 
 type
     { Elements in order; without any it matches the empty input. }
-    export Sequence = wrapper
-        export items: List[Expr]
+    export Sequence = distinct List[Expr]
 
     { A choice between alternatives. }
-    export Choice = wrapper
-        export items: List[Expr]
+    export Choice = distinct List[Expr]
 
     { `x?`; `greedy` is false for `x??`. }
     export Optional = record
@@ -25,20 +23,16 @@ type
         export once: Boolean
 
     { `~x`. }
-    export Negation = wrapper
-        export inner: Expr
+    export Negation = distinct Expr
 
     { A parser rule's name. }
-    export RuleRef = wrapper
-        export name: String
+    export RuleRef = distinct String
 
     { The name of a lexer rule, of a token of `tokens \{ }`, or `EOF`. }
-    export TokenRef = wrapper
-        export name: String
+    export TokenRef = distinct String
 
     { `'text'`, decoded. }
-    export Literal = wrapper
-        export text: String
+    export Literal = distinct String
 
     export CodeRange = record
         export low: Integer
@@ -53,12 +47,10 @@ type
     export Wildcard = record
 
     { `&name`: the input goes on here only if the hook says so. }
-    export Predicate = wrapper
-        export name: String
+    export Predicate = distinct String
 
     { `@name`: runs a hook here. }
-    export Action = wrapper
-        export name: String
+    export Action = distinct String
 
     export ExprBody = (
         Sequence | Choice | Optional | Loop | Negation | RuleRef | TokenRef | Literal | CharSet | Wildcard | Predicate
@@ -175,7 +167,7 @@ export function allExprs(e: Expr): List[Expr]
     return result
 
 procedure collectExprs(e: Expr, var result: List[Expr])
-    add(var result, e)
+    result.add(e)
     for x in parts(e) do
         collectExprs(x, var result)
 

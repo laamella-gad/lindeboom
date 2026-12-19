@@ -22,7 +22,7 @@ type
 function value(n: CalcVarNode, variables: Variables): Result[Integer, String]
     case n.kind of
         Variable:
-            if get(variables, text(n)) is Some(x) then
+            if variables.get(text(n)) is Some(x) then
                 return Ok(x)
             return Err("unknown variable {text(n)}")
         Numeral:
@@ -42,7 +42,7 @@ function value(n: CalcVarNode, variables: Variables): Result[Integer, String]
         Paren:
             return value(n.sons[1], variables)
         Definition, Evaluation, Token, Error:
-            return value(CalcVarTree.value(n), variables)
+            return value(CalcVarTree::value(n), variables)
 
 { Runs one command and prints the value of an expression, nothing for a definition, or the
   errors. }
@@ -62,15 +62,15 @@ procedure execute(var variables: Variables, command: String)
         Err(message):
             writeln("Error: {message}")
 
-let interactive := isTerminal(Stream.Input)
+let interactive := Stream.Input.isTerminal()
 if interactive then
     writeln("calc_var -- programming languages zoo\nType Ctrl-D to exit")
 var variables: Variables := [:]
 while true do
     if interactive then
         write("calc_var> ")
-    if getOr(readln(), default: None) is Some(line) then
-        if trim(line) <> "" then
+    if readln().getOr(default: None) is Some(line) then
+        if line.trim() <> "" then
             execute(var variables, line)
     else
         break

@@ -29,7 +29,7 @@ function described(e: SyntaxError): String
 { What was expected, named after the rule it starts if it is one. }
 function wanted(e: SyntaxError): String
     let kinds := for k in e.expected do kindOf(k)
-    let rule := if length(e.rules) > 0 then e.rules[length(e.rules) - 1] else ""
+    let rule := if e.rules.length() > 0 then e.rules[e.rules.length() - 1] else ""
     if PasthonTokenKind.INT in kinds and PasthonTokenKind.Not in kinds then
         return "an expression"
     if PasthonTokenKind.Ref in kinds and PasthonTokenKind.ID in kinds then
@@ -41,11 +41,11 @@ function wanted(e: SyntaxError): String
     if kinds = [PasthonTokenKind.ID] then
         return "a name"
     var names := for k in e.expected do shown(k)
-    if length(names) < 2 then
-        return join(names, separator: "")
-    let last := names[length(names) - 1]
-    removeLast(var names)
-    return "{join(names, separator: ", ")} or {last}"
+    if names.length() < 2 then
+        return names.join(separator: "")
+    let last := names[names.length() - 1]
+    names.removeLast()
+    return "{names.join(separator: ", ")} or {last}"
 
 function shown(kind: Integer): String
     return case kindOf(kind) of
@@ -77,8 +77,8 @@ function codePoint(s: String): Integer
 function hex4(n: Integer): String
     let digits := "0123456789ABCDEF"
     var out := ""
-    while n > 0 or byteLength(out) < 4 do
-        out := "{slice(digits, n mod 16, n mod 16 + 1)}{out}"
+    while n > 0 or out.byteLength() < 4 do
+        out := "{digits.slice(n mod 16, n mod 16 + 1)}{out}"
         n := n div 16
     return out
 
@@ -112,7 +112,7 @@ export function worded(e: SyntaxError): String
     if kinds = [PasthonTokenKind.INDENT] then
         return "E0042 expected an indented block"
     if PasthonTokenKind.ColonEq in kinds and "statement" in e.rules then
-        let last := e.rules[length(e.rules) - 1]
+        let last := e.rules[e.rules.length() - 1]
         if last = "statement" and not (PasthonTokenKind.NEWLINE in kinds) then
             return "E0201 a variable must be initialized: 'let name := value'"
     return "E0040 expected {wanted(e)}, found {described(e)}"
@@ -133,13 +133,13 @@ function takeFirst(brackets: List[Bracket], count: Integer): List[Bracket]
 procedure endLine(n: PasthonNode, var open, bad: List[Bracket])
     for b in open do
         if b.kind = PasthonTokenKind.LBrace then
-            add(var bad, Bracket(
+            bad.add(Bracket(
                 pos: pos(n),
                 kind: b.kind,
                 message: "E0030 string placeholder '\{' is not closed on this line; write '\\\{' for a literal brace",
             ))
         else if b.kind <> PasthonTokenKind.DQuote then
-            add(var bad, b)
+            bad.add(b)
     open := []
 
 { Collects the brackets of `n`. Quotes count too, as a string can hold placeholders,
@@ -151,36 +151,36 @@ procedure addBrackets(n: PasthonNode, var open, bad: List[Bracket])
         return
     case n.token of
         DQuote:
-            let count := length(open)
+            let count := open.length()
             if count > 0 and open[count - 1].kind = PasthonTokenKind.DQuote then
-                removeLast(var open)
+                open.removeLast()
             else
-                add(var open, Bracket(pos: pos(n), kind: n.token, message: ""))
+                open.add(Bracket(pos: pos(n), kind: n.token, message: ""))
         BAD_STRING:
             { the line ends in a string: say where that started }
-            let count := length(open)
+            let count := open.length()
             if count > 0 and open[count - 1].kind = PasthonTokenKind.DQuote then
-                add(var bad, Bracket(
+                bad.add(Bracket(
                     pos: open[count - 1].pos,
                     kind: n.token,
                     message: "E0004 unterminated string literal",
                     replaces: Some(pos(n)),
                 ))
-                removeLast(var open)
+                open.removeLast()
             endLine(n, var open, var bad)
         LParen, LBracket, LBrace:
             let message := "E0009 unclosed '{text(n)}'"
-            add(var open, Bracket(pos: pos(n), kind: n.token, message: message))
+            open.add(Bracket(pos: pos(n), kind: n.token, message: message))
         RParen, RBracket, RBrace:
-            let count := length(open)
+            let count := open.length()
             if count > 0 and closerOf(open[count - 1].kind) = n.token then
-                removeLast(var open)
+                open.removeLast()
                 return
             var message := "E0009 unmatched '{text(n)}'"
             if count > 0 then
                 let closer := PasthonNames.tokens[Integer(closerOf(open[count - 1].kind))]
                 message := "{message}; expected {closer}"
-            add(var bad, Bracket(pos: pos(n), kind: n.token, message: message))
+            bad.add(Bracket(pos: pos(n), kind: n.token, message: message))
             { if it closes an outer one, so are those inside that }
             for i := count - 1 downto 0 do
                 if closerOf(open[i].kind) = n.token then
@@ -194,7 +194,7 @@ procedure addBrackets(n: PasthonNode, var open, bad: List[Bracket])
   the tokens. }
 function isFollowOn(message: String): Boolean
     for code in ["E0040", "E0041", "E0042", "E0047", "E0201"] do
-        if startsWith(message, prefix: code) then
+        if message.startsWith(prefix: code) then
             return true
     return false
 
@@ -211,16 +211,16 @@ export function withBrackets(d: Diagnostics, tree: PasthonNode): Diagnostics
     )
     for b in all do
         var first := -1
-        for i := 0 to length(d.items) - 1 do
+        for i := 0 to d.items.length() - 1 do
             let x := d.items[i]
             if b.replaces is Some(at) then
-                if x.pos = at and startsWith(x.message, prefix: "E0004") then
+                if x.pos = at and x.message.startsWith(prefix: "E0004") then
                     first := i
             else if x.syntax is Some(_) and not (x.pos < b.pos) and isFollowOn(x.message) then
                 if first < 0 or x.pos < d.items[first].pos then
                     first := i
         if first >= 0 then
-            remove(var d.items, first)
+            d.items.remove(first)
     for b in all do
         error(var d, b.pos, message: b.message)
     return d
@@ -236,7 +236,7 @@ procedure addBadTokens(n: PasthonNode, var found: List[PasthonNode])
         PasthonTokenKind.BAD_COMMENT,
         PasthonTokenKind.BAD_NUMBER,
     ] then
-        add(var found, n)
+        found.add(n)
 
 { `d` with an error for each token of `tree` that the lexer found wrong, where the parser
   didn't report one: it doesn't while it recovers from an error before. }
@@ -263,7 +263,7 @@ export function withBadTokens(d: Diagnostics, tree: PasthonNode): Diagnostics
 
 procedure addLeaves(n: PasthonNode, var leaves: List[PasthonNode])
     if n.kind = PasthonNodeKind.Token then
-        add(var leaves, n)
+        leaves.add(n)
     else
         for x in n.sons do
             addLeaves(x, var leaves)
@@ -274,17 +274,16 @@ export function withVariableNames(d: Diagnostics, tree: PasthonNode): Diagnostic
     var leaves: List[PasthonNode] := []
     addLeaves(tree, var leaves)
     var result := d
-    for i := 0 to length(d.items) - 1 do
+    for i := 0 to d.items.length() - 1 do
         let x := d.items[i]
-        if startsWith(x.message, prefix: "E0040 expected a name, found") then
+        if x.message.startsWith(prefix: "E0040 expected a name, found") then
             { a header's name, or a unit's }
-            var k := length(leaves) - 1
+            var k := leaves.length() - 1
             while k >= 0 and not (pos(leaves[k]) < x.pos) do
                 dec(var k)
-            let found := slice(
-                x.message,
-                byteLength("E0040 expected a name"),
-                byteLength(x.message),
+            let found := x.message.slice(
+                "E0040 expected a name".byteLength(),
+                x.message.byteLength(),
             )
             if k >= 0 and leaves[k].token in [PasthonTokenKind.Program, PasthonTokenKind.Unit] then
                 result.items[i].message := "E0040 expected {text(leaves[k])} name{found}"
@@ -293,14 +292,14 @@ export function withVariableNames(d: Diagnostics, tree: PasthonNode): Diagnostic
                     dec(var k)
                 if k >= 0 and leaves[k].token = PasthonTokenKind.Uses then
                     result.items[i].message := "E0040 expected unit name{found}"
-        else if startsWith(x.message, prefix: "E0201 a variable") then
-            var k := length(leaves) - 1
+        else if x.message.startsWith(prefix: "E0201 a variable") then
+            var k := leaves.length() - 1
             while k >= 0 and not (pos(leaves[k]) < x.pos) do
                 dec(var k)
             { back to the 'var' or 'let' of the line }
             while k >= 0 and pos(leaves[k]).line = x.pos.line and not (leaves[k].token in [PasthonTokenKind.Var, PasthonTokenKind.Let]) do
                 dec(var k)
-            if k >= 0 and k + 1 < length(leaves) and pos(leaves[k]).line = x.pos.line then
+            if k >= 0 and k + 1 < leaves.length() and pos(leaves[k]).line = x.pos.line then
                 if leaves[k + 1].token = PasthonTokenKind.ID then
                     let name := text(leaves[k + 1])
                     let word := text(leaves[k])
@@ -318,5 +317,5 @@ export function oneErrorPerLine(d: Diagnostics): Diagnostics
             if y.pos.line = x.pos.line and y.pos.column < x.pos.column then
                 earlier := true
         if not (earlier and isFollowOn(x.message)) then
-            add(var result.items, x)
+            result.items.add(x)
     return result

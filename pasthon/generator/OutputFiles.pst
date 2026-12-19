@@ -6,34 +6,33 @@ uses Env, Files, Paths, Strings
 
 export function readBytes(file: Path): Result[List[Byte], String]
     let opened := try open(file)
-    return readAllBytes(opened)
+    return opened.readAllBytes()
 
-export function writeFile(file: Path, text: String): Result[Integer, String]
+export procedure writeFile(file: Path, text: String): Err[String]
     let created := try create(file)
-    let count := try writeAll(created, text)
-    _ := try close(created)
-    return Ok(count)
+    try created.writeAll(text)
+    try created.close()
 
 { The path of directory `target` from directory `base`, both of which exist; from the root
   if they have nothing else in common. }
 export function pathFrom(base: Path, target: Path): Result[Path, String]
-    let there := try realPath(target)
-    let here := try realPath(base)
-    if take(iter(names(there)), 1).collect() <> take(iter(names(here)), 1).collect() then
+    let there := try target.realPath()
+    let here := try base.realPath()
+    if there.names().take(1).collect() <> here.names().take(1).collect() then
         return Ok(there)
-    return Ok(relativeTo(there, base: here).value())
+    return Ok(there.relativeTo(base: here).value())
 
 { `p` as generated code names it in `uses ... from`: with `/` on every system, which the
   compiler takes on Windows too, so that the code builds wherever it goes. }
 export function sourceText(p: Path): String
-    let root := replace(root(p), target: "\\", replacement: "/")
-    let text := "{root}{join(names(p), separator: "/")}"
+    let root := p.root().replace(target: "\\", replacement: "/")
+    let text := "{root}{p.names().join(separator: "/")}"
     return if text = "" then "." else text
 
 { The directory of the runtime's units: next to the program, or in its repository. }
 export function ownRuntime(): Result[Path, String]
-    let here := parent(programPath())
-    for dir in [resolve(here, rest: "runtime"), resolve(here, rest: "../pasthon/runtime")] do
-        if isDirectory(dir) then
+    let here := programPath().parent()
+    for dir in [here.resolve(rest: "runtime"), here.resolve(rest: "../pasthon/runtime")] do
+        if dir.isDirectory() then
             return Ok(dir)
     return Err("cannot find the runtime next to the program; use --runtime")
