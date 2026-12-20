@@ -369,6 +369,10 @@ version's, as the recorded cases check. Where they differ:
   command `more`, so the message for an unknown command names it too. `EOF` can be used
   in lexer rules. A lexer rule that refers to itself is still an error, and its message
   points to modes.
+- Alternatives of one rule can have the same label, as alternatives of different rules
+  can. They share a node kind, whose accessors fit all of them: an `Option` for a son that
+  some don't have, a list for one that some can have more than once. Each keeps its own
+  precedence in an expression rule.
 - A lexer rule that loses every one-character input to an earlier catch-all such as
   `.` gets a warning.
 

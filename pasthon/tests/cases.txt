@@ -12556,7 +12556,6 @@ grammar
 grammar
 | grammar G;
 | a : 'x' # one | 'y' # one ;
-> g.ldb:2:23: error: duplicate alternative label 'one' in rule 'a'
 
 grammar
 | grammar G;

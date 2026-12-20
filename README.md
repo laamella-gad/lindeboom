@@ -285,7 +285,8 @@ Lexer rules cannot have labels.
 **Alternative labels.** `# name` after an alternative gives its nodes their
 own kind, `nkName`; without them, a rule's nodes have the kind `nkRule`.
 Either all alternatives of a rule are labelled or none are. Rules can
-share an alternative label, and then share the node kind.
+share an alternative label, and then share the node kind. (In the
+Pasthon version, so can alternatives of one rule.)
 
 Every parser rule can be a start rule. The input must end after it, whether
 the rule ends with `EOF` or not.

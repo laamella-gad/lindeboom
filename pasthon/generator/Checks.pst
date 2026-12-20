@@ -185,17 +185,10 @@ procedure checkHookNames(var c: Checker)
                 let message := "hook '{hook.name}' is used as a predicate and as an action"
                 error(var c.d, hook.pos, message: message)
 
-{ The alternatives of a rule have labels or none has, and no two the same. }
+{ The alternatives of a rule have labels or none has. Those with the same one share a node
+  kind, as rules can. }
 procedure checkLabels(var c: Checker, r: Rule)
-    var seen: Set[String] := []
-    var labelled := 0
-    for a in r.alternatives do
-        if a.label <> "" then
-            inc(var labelled)
-            if a.label in seen then
-                let message := "duplicate alternative label '{a.label}' in rule '{r.name}'"
-                error(var c.d, a.labelPos, message: message)
-            seen.add(a.label)
+    let labelled := r.alternatives.count(a => a.label <> "")
     if labelled > 0 and labelled < r.alternatives.length() then
         for a in r.alternatives do
             if a.label = "" then

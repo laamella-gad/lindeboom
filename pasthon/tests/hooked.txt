@@ -1751,3 +1751,80 @@ T.ldb:4:9: error: 'EOF' cannot be repeated: the input ends once
 T.ldb:5:1: error: lexer rule 'C' matches only the end of the input, where no token starts
 T.ldb:6:1: error: lexer rule 'D' matches only the end of the input, where no token starts
 4 errors
+
+===== alternatives of a rule that share a label
+----- grammar
+grammar T;
+s : e EOF ;
+e : left=e '.' name=ID             # member
+  | left=e '[' args=e (',' args=e)* ']' # index
+  | left=e '+' right=e             # binary
+  | left=e '-' right=e             # binary
+  | 'base' '.' name=ID             # member
+  | ID                             # id
+  ;
+ID : [a-z]+ ;
+WS : [ \n]+ -> skip ;
+----- input
+base.a - b.c + d[e, f]
+----- output
+s
+└── binary
+    ├── left: member
+    │   ├── 'base'
+    │   ├── '.'
+    │   └── name: ID "a"
+    ├── '-'
+    └── right: binary
+        ├── left: member
+        │   ├── left: id
+        │   │   └── ID "b"
+        │   ├── '.'
+        │   └── name: ID "c"
+        ├── '+'
+        └── right: index
+            ├── left: id
+            │   └── ID "d"
+            ├── '['
+            ├── args: id
+            │   └── ID "e"
+            ├── ','
+            ├── args: id
+            │   └── ID "f"
+            └── ']'
+
+===== the accessors of alternatives that share a label
+----- grammar
+grammar T;
+s : x* EOF ;
+x : 'a' always=ID some=ID @seen            # one
+  | 'b' always=ID @seen                    # one
+  | 'c' always=ID many=ID many=ID @seen    # one
+  ;
+ID : [a-z]+ ;
+WS : [ \n]+ -> skip ;
+----- hooks
+export procedure seen(view: TView, n: TNode)
+    let first: TNode := always(n)
+    let second: Option[TNode] := some(n)
+    let others: List[TNode] := many(n)
+    let key := text(n.sons[0])
+    assert text(first) = (if key = "a" then "p" else if key = "b" then "r" else "s")
+    assert (second is Some(_)) = (key = "a")
+    assert others.length() = (if key = "c" then 2 else 0)
+----- input
+a p q b r c s t u
+----- output
+s
+├── one
+│   ├── 'a'
+│   ├── always: ID "p"
+│   └── some: ID "q"
+├── one
+│   ├── 'b'
+│   └── always: ID "r"
+└── one
+    ├── 'c'
+    ├── always: ID "s"
+    ├── many: ID "t"
+    └── many: ID "u"
