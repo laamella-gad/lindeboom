@@ -235,31 +235,74 @@ function numberOf[K: Hashable](var numbers: Map[K, Integer], key: K): Integer
         numbers[key] := n
     return n
 
-{ Moore's partition refinement: the block of each state, where states of one block can't
-  be told apart. }
+{ Hopcroft's partition refinement: the block of each state, where states of one block can't
+  be told apart. A state of its own after the others stands for every missing transition. }
 function blocksOf(nfa: LexerNfa, dfa: LexerDfa): List[Integer]
-    var initial: Map[Accept, Integer] := [:]
+    let count := dfa.accepts.length()
+    let dead := count
     let none := Accept(kind: -1, action: TokenAction.Emit, group: 0, change: 0, hook: -1)
-    var blocks: List[Integer] := []
+    var initial: Map[Accept, Integer] := [:]
+    var blockOf: List[Integer] := []
     for a in dfa.accepts do
         var behaviour := if a < 0 then none else nfa.accepts[a]
         behaviour.group := 0
-        blocks.add(numberOf(var initial, behaviour))
-    var count := 0
-    var newCount := initial.length()
-    while newCount > count do
-        count := newCount
-        var signatures: Map[List[Integer], Integer] := [:]
-        var refined: List[Integer] := []
-        for s := 0 to blocks.length() - 1 do
-            var signature := [blocks[s]]
-            for c := 0 to dfa.classCount - 1 do
-                let t := dfa.next[s * dfa.classCount + c]
-                signature.add(if t >= 0 then blocks[t] else -1)
-            refined.add(numberOf(var signatures, signature))
-        blocks := refined
-        newCount := signatures.length()
-    return blocks
+        blockOf.add(numberOf(var initial, behaviour))
+    blockOf.add(initial.length())
+    let noStates: List[Integer] := []
+    var members := for b := 0 to initial.length() do noStates
+    var places: List[Integer] := []
+    for state := 0 to count do
+        places.add(members[blockOf[state]].length())
+        members[blockOf[state]].add(state)
+    { the states that go to each state on each class }
+    var before := for i := 0 to (count + 1) * dfa.classCount - 1 do noStates
+    for state := 0 to count do
+        for c := 0 to dfa.classCount - 1 do
+            let target := if state = dead then dead else dfa.next[state * dfa.classCount + c]
+            let t := if target < 0 then dead else target
+            before[t * dfa.classCount + c].add(state)
+    var isWaiting := for _ in members do true
+    var waiting := for b := 0 to members.length() - 1 do b
+    while waiting.length() > 0 do
+        let splitter := waiting[waiting.length() - 1]
+        waiting.removeLast()
+        isWaiting[splitter] := false
+        { as it is now: it can be split below }
+        let targets := members[splitter]
+        for c := 0 to dfa.classCount - 1 do
+            { the states that go into the splitter on `c`, by their block }
+            var marked: Map[Integer, List[Integer]] := [:]
+            var touched: List[Integer] := []
+            for target in targets do
+                for state in before[target * dfa.classCount + c] do
+                    let b := blockOf[state]
+                    if not (b in marked) then
+                        marked[b] := []
+                        touched.add(b)
+                    marked[b].add(state)
+            for b in touched do
+                let moving := marked[b]
+                if moving.length() < members[b].length() then
+                    let fresh := members.length()
+                    members.add([])
+                    isWaiting.add(false)
+                    for state in moving do
+                        { out of `b`, with its last member in its place }
+                        let last := members[b][members[b].length() - 1]
+                        members[b][places[state]] := last
+                        places[last] := places[state]
+                        members[b].removeLast()
+                        places[state] := members[fresh].length()
+                        members[fresh].add(state)
+                        blockOf[state] := fresh
+                    if isWaiting[b] or members[fresh].length() <= members[b].length() then
+                        isWaiting[fresh] := true
+                        waiting.add(fresh)
+                    else
+                        isWaiting[b] := true
+                        waiting.add(b)
+    blockOf.removeLast()
+    return blockOf
 
 { `dfa` with one state per block, numbered breadth-first from the start states. }
 function minimized(nfa: LexerNfa, dfa: LexerDfa): LexerDfa

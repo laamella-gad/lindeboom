@@ -407,6 +407,15 @@ version's, as the recorded cases check. Where they differ:
   precedence in an expression rule.
 - A lexer rule that loses every one-character input to an earlier catch-all such as
   `.` gets a warning.
+- Prediction follows ANTLR 4.13's algorithm, where the Nim version's says it "aims to
+  do better" (issue 47). Without the call context, a prediction hands over to the
+  context at the first conflict, stops following rules once one alternative is left,
+  and looks at operator precedence only before the first token. An operator loop that
+  returns to the same loop in its caller leaves the operators to that one, and a choice
+  between single tokens is one set in the network. The trees of valid input are the
+  same. In the second parse after a syntax error, which predicts with the context
+  everywhere, precedence counts in all of the lookahead, so a few trees after an error
+  group operators differently than before, as the grammar says.
 
 ## Pasthon's own grammar
 
@@ -449,6 +458,19 @@ reasons.
 
 ## Speed
 
+With prediction as ANTLR's, the grammars of grammars-v4 that need much lookahead parse
+faster than ANTLR 4.13.2 for Java the first time; with the cache filled, about as fast.
+Parsing alone, without loading the grammar, one run each, `lindeboom parse`:
+
+| Example | ANTLR | Lindeboom | ANTLR again | Lindeboom again |
+|---|---|---|---|---|
+| hypertalk `Script.txt`, 20 KB | 2.8 s | 1.9 s | 0.8 s | 0.9 s |
+| sql/plsql `analytic_query.sql`, 5 KB | 2.2 s | 1.2 s | 0.04 s | 0.09 s |
+| sql/snowflake `select.sql`, 7.5 KB | 3.9 s | 1.6 s | 1.8 s | 0.9 s |
+| elixir `block.ex`, 11 KB | 7.8 s | 2.2 s | 5.9 s | 1.7 s |
+| bcpl `interp.b`, 10 KB | 14.1 s | 6.8 s | 13.6 s | 6.5 s |
+
+Most grammars need little lookahead, and there the algorithm makes no difference.
 Generated parsers, built with `pst release`, take 1.6 to 2 times as long as the Nim
 version's (`-d:release`), with the same algorithm: 1.15 s against 0.73 s for 1.9 MB of
 Lua, 0.31 s against 0.15 s for 2.4 MB of JSON (Turbo Pasthon v0.17, the best of five

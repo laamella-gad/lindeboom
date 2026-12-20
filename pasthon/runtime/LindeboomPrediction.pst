@@ -6,7 +6,7 @@ unit LindeboomPrediction
   (SLL), which is cached in a DFA, and uses the rules being parsed (full context) only
   when that leaves more than one alternative. Ambiguous input takes the first one. }
 
-uses LindeboomSets, LindeboomLexer
+uses LindeboomLexer, LindeboomSets
 
 const
     { The alternative an expression rule's operator loop predicts to stop. }
@@ -52,6 +52,10 @@ type
         export rules: List[AtnRule]
         { The rule whose stop state each state is, or -1. }
         stopRules: List[Integer]
+        loopAfter: List[Integer]
+        { The states as `closureOrder` has them, and the place of each. }
+        order: List[Integer]
+        places: List[Integer]
         { Where each rule's calls go on. }
         follows: List[List[FollowState]]
 
@@ -88,6 +92,16 @@ type
         { A closure went below the bottom of the stack: past the end of the rule of the
           decision, to what can follow it. }
         leftRule: Boolean
+
+    { What a closure has reached: the stack of each configuration, by its number as `keyOf`
+      has it but with the place of its state, and those to go on from. }
+    Reached = record
+        slots: Map[Integer, Integer]
+        keys: List[Integer]
+        stacks: List[Integer]
+        isWaiting: List[Boolean]
+        { a heap of slots, the lowest key first }
+        todo: List[Integer]
 
     { A decision at a precedence level, with the predicates that don't hold there. }
     StartKey = record
@@ -133,6 +147,99 @@ type
 
 { ----------------------------------------------------------------------- the network }
 
+{ The operator loop of its own rule that each state leads to without a choice, or -1. }
+function loopsAfter(states: List[List[AtnEdge]], decisions: List[AtnDecision]): List[Integer]
+    var result := for _ in states do -1
+    for d in decisions do
+        if LoopExit in d.numbers then
+            result[d.state] := d.state
+    for i := 0 to states.length() - 1 do
+        var chain: List[Integer] := []
+        var state := i
+        while result[state] < 0 and states[state].length() = 1 and chain.length() < states.length() do
+            if states[state][0].kind <> AtnEdgeKind.Epsilon then
+                break
+            chain.add(state)
+            state := states[state][0].target
+        for before in chain do
+            result[before] := result[state]
+    return result
+
+{ The states in an order where each comes before those it leads to without input, as far as
+  there are no cycles. }
+function inOrder(states: List[List[AtnEdge]], rules: List[AtnRule]): List[Integer]
+    var after: List[Integer] := []
+    var isSeen := for _ in states do false
+    for i := 0 to states.length() - 1 do
+        if isSeen[i] then
+            continue
+        isSeen[i] := true
+        var path := [Pair(first: i, second: 0)]
+        while path.length() > 0 do
+            let last := path.length() - 1
+            let state := path[last].first
+            { each edge counts twice, as a call leads to the rule and to what follows it }
+            let step := path[last].second
+            if step >= 2 * states[state].length() then
+                after.add(state)
+                path.removeLast()
+                continue
+            inc(var path[last].second)
+            let edge := states[state][step div 2]
+            let isCall := edge.kind = AtnEdgeKind.Call
+            if edge.kind = AtnEdgeKind.Tokens or step mod 2 = 1 and not isCall then
+                continue
+            let next := if isCall and step mod 2 = 0 then rules[edge.rule].start else edge.target
+            if not isSeen[next] then
+                isSeen[next] := true
+                path.add(Pair(first: next, second: 0))
+    return for i := after.length() - 1 downto 0 do after[i]
+
+{ The states as `closure` takes them, so that it seldom meets one again with more callers:
+  first those that can reach the end of their rule, which lead back to callers, the
+  innermost rules first; then the others, callers before what they call. }
+function closureOrder(
+    states: List[List[AtnEdge]],
+    rules: List[AtnRule],
+    stopRules: List[Integer],
+): List[Integer]
+    let ordered := inOrder(states, rules)
+    var canEnd := for rule in stopRules do rule >= 0
+    var changed := true
+    while changed do
+        changed := false
+        for i := ordered.length() - 1 downto 0 do
+            let state := ordered[i]
+            if canEnd[state] then
+                continue
+            for edge in states[state] do
+                let passes := edge.kind <> AtnEdgeKind.Call or canEnd[rules[edge.rule].start]
+                if edge.kind <> AtnEdgeKind.Tokens and passes and canEnd[edge.target] then
+                    canEnd[state] := true
+                    changed := true
+    { the rule of each state, and the place of each rule's start }
+    var ruleOf := for _ in states do -1
+    var rulePlaces := for _ in rules do 0
+    for r := 0 to rules.length() - 1 do
+        ruleOf[rules[r].start] := r
+    for i := 0 to ordered.length() - 1 do
+        let state := ordered[i]
+        if ruleOf[state] >= 0 and rules[ruleOf[state]].start = state then
+            rulePlaces[ruleOf[state]] := i
+    for r := 0 to rules.length() - 1 do
+        var todo := [rules[r].start]
+        while todo.length() > 0 do
+            let state := todo[todo.length() - 1]
+            todo.removeLast()
+            { the target of a call is where the rule goes on after it }
+            for edge in states[state] do
+                if ruleOf[edge.target] < 0 then
+                    ruleOf[edge.target] := r
+                    todo.add(edge.target)
+    var ending := for state in ordered do if canEnd[state] then state
+    ending.sort(key: state => -rulePlaces[max(ruleOf[state], 0)])
+    return concat(ending, for state in ordered do if not canEnd[state] then state)
+
 export function network(
     states: List[List[AtnEdge]],
     decisions: List[AtnDecision],
@@ -149,11 +256,18 @@ export function network(
             let follow := FollowState(state: edge.target, outermost: edge.precedence = 0)
             if edge.kind = AtnEdgeKind.Call and not (follow in follows[edge.rule]) then
                 follows[edge.rule].add(follow)
+    let order := closureOrder(states, rules, stopRules)
+    var places := for _ in states do 0
+    for i := 0 to order.length() - 1 do
+        places[order[i]] := i
     return Network(
         states: states,
         decisions: decisions,
         rules: rules,
         stopRules: stopRules,
+        loopAfter: loopsAfter(states, decisions),
+        order: order,
+        places: places,
         follows: follows,
     )
 
@@ -325,9 +439,11 @@ function keyOf(c: Config): Integer
     let low := (c.precedence shl 2) or flags
     return ((c.state + 1) shl 30) or (c.alternative shl 14) or low
 
-function configOf(key: Integer, stack: Integer): Config
+{ The configuration for a number in `Reached`. }
+function configAt(net: Network, key: Integer, stack: Integer): Config
+    let place := (key shr 30) - 1
     return Config(
-        state: (key shr 30) - 1,
+        state: if place < 0 then -1 else net.order[place],
         alternative: (key shr 14) and $FFFF,
         precedence: (key shr 2) and $FFF,
         suppressed: (key and 1) = 1,
@@ -335,7 +451,61 @@ function configOf(key: Integer, stack: Integer): Config
         stack: stack,
     )
 
-{ Adds to `queue` where `c`, in the stop state of `rule`, goes on: at its callers, or
+{ Adds `c`, to go on from it unless it was there with all of its callers. }
+procedure reach(net: Network, c: Config, s: ref Stacks, var reached: Reached)
+    if c.state >= 0 then
+        c.state := net.places[c.state]
+    let key := keyOf(c)
+    var slot := reached.slots.getOr(key, default: -1)
+    if slot < 0 then
+        slot := reached.keys.length()
+        reached.slots[key] := slot
+        reached.keys.add(key)
+        reached.stacks.add(c.stack)
+        reached.isWaiting.add(false)
+    else
+        let stack := union(s, reached.stacks[slot], c.stack)
+        if stack = reached.stacks[slot] then
+            return
+        reached.stacks[slot] := stack
+    if not reached.isWaiting[slot] then
+        reached.isWaiting[slot] := true
+        pushSlot(var reached, slot)
+
+procedure pushSlot(var r: Reached, slot: Integer)
+    var i := r.todo.length()
+    r.todo.add(slot)
+    let key := r.keys[slot]
+    while i > 0 do
+        let parent := (i - 1) div 2
+        if r.keys[r.todo[parent]] <= key then
+            break
+        r.todo[i] := r.todo[parent]
+        i := parent
+    r.todo[i] := slot
+
+function popSlot(var r: Reached): Integer
+    let top := r.todo[0]
+    let last := r.todo[r.todo.length() - 1]
+    r.todo.removeLast()
+    let n := r.todo.length()
+    if n > 0 then
+        let key := r.keys[last]
+        var i := 0
+        while true do
+            var child := 2 * i + 1
+            if child >= n then
+                break
+            if child + 1 < n and r.keys[r.todo[child + 1]] < r.keys[r.todo[child]] then
+                inc(var child)
+            if r.keys[r.todo[child]] >= key then
+                break
+            r.todo[i] := r.todo[child]
+            i := child
+        r.todo[i] := last
+    return top
+
+{ Adds to `reached` where `c`, in the stop state of `rule`, goes on: at its callers, or
   after the end of the start rule. With `local`, the callers below the bottom of the
   stack aren't known, so there it also goes on after every call of the rule, at any
   precedence. }
@@ -346,7 +516,7 @@ procedure leaveRule(
     local: Boolean,
     loopRule: Integer,
     s: ref Stacks,
-    var queue: List[Config],
+    var reached: Reached,
 )
     for number in s.sets[c.stack - 1] do
         if number > 0 then
@@ -354,12 +524,12 @@ procedure leaveRule(
             let next := Config(
                 state: frame.returnState,
                 alternative: c.alternative,
-                precedence: frame.precedence,
+                precedence: if c.blind and local then 0 else frame.precedence,
                 suppressed: c.suppressed,
                 blind: c.blind,
                 stack: frame.parent,
             )
-            queue.add(next)
+            reach(net, next, s, var reached)
         else
             s.leftRule := true
             if local then
@@ -372,7 +542,7 @@ procedure leaveRule(
                         blind: c.blind,
                         stack: bottom(s),
                     )
-                    queue.add(next)
+                    reach(net, next, s, var reached)
             { nothing follows the start rule, so precedence no longer matters }
             let done := Config(
                 state: -1,
@@ -382,11 +552,25 @@ procedure leaveRule(
                 blind: false,
                 stack: bottom(s),
             )
-            queue.add(done)
+            reach(net, done, s, var reached)
+
+{ ANTLR's `canDropLoopEntryEdgeInLeftRecursiveRule`: whether `c` is in an operator loop that
+  always returns to the same loop in its caller, which tries the operators as well. }
+function returnsToLoop(net: Network, c: Config, s: ref Stacks): Boolean
+    if net.loopAfter[c.state] <> c.state then
+        return false
+    for number in s.sets[c.stack - 1] do
+        if number = 0 then
+            return false
+        { -1 after the start rule }
+        let returnState := s.frames[number - 1].returnState
+        if returnState < 0 or net.loopAfter[returnState] <> c.state then
+            return false
+    return true
 
 { The configurations reachable from `queue` without input. Those that differ only in their
-  stack are merged into one with the union of the stacks, and expanded again when its
-  stack grows. With `loopRule`, one that leaves that rule through a call of precedence 0
+  stack are merged into one with the union of the stacks, and expanded again if its
+  stack grows after that. With `loopRule`, one that leaves that rule through a call of precedence 0
   is `suppressed`. Predicates in `failing` aren't passed. As in ANTLR, the
   result has only those that can match a token and those after the end of the start rule. }
 function closure(
@@ -397,53 +581,50 @@ function closure(
     loopRule: Integer := -1,
     failing: KindSet := kindSet(),
 ): List[Config]
-    var current: Map[Integer, Integer] := [:]
-    var i := 0
-    while i < queue.length() do
-        var c := queue[i]
-        inc(var i)
+    var reached := Reached(slots: [:], keys: [], stacks: [], isWaiting: [], todo: [])
+    for c in queue do
+        reach(net, c, s, var reached)
+    while reached.todo.length() > 0 do
+        let slot := popSlot(var reached)
+        reached.isWaiting[slot] := false
         inc(var s.work)
-        let key := keyOf(c)
-        if current.get(key) is Some(old) then
-            let merged := union(s, old, c.stack)
-            if merged = old then
-                continue
-            c.stack := merged
-        current[key] := c.stack
+        let c := configAt(net, reached.keys[slot], stack: reached.stacks[slot])
         if c.state >= 0 then
             let rule := net.stopRules[c.state]
             if rule >= 0 then
-                leaveRule(net, c, rule, local, loopRule: loopRule, s: s, queue: var queue)
+                leaveRule(net, c, rule, local, loopRule: loopRule, s: s, reached: var reached)
             else
+                let exitOnly := returnsToLoop(net, c, s)
                 for edge in net.states[c.state] do
                     case edge.kind of
                         Epsilon:
-                            if edge.precedence < 0 or c.precedence <= edge.precedence then
+                            let isOperator := edge.precedence >= 0
+                            if not isOperator or not exitOnly and c.precedence <= edge.precedence then
                                 var next := c
                                 next.state := edge.target
-                                queue.add(next)
+                                reach(net, next, s, var reached)
                         Call:
                             var next := c
                             next.state := net.rules[edge.rule].start
                             next.stack := intern(s, [push(s, edge.target, c.stack, c.precedence)])
-                            next.precedence := edge.precedence
-                            queue.add(next)
+                            next.precedence := if local then 0 else edge.precedence
+                            reach(net, next, s, var reached)
                         Predicate:
                             if c.blind or not (edge.rule in failing) then
                                 var next := c
                                 next.state := edge.target
-                                queue.add(next)
+                                reach(net, next, s, var reached)
                         Action:
                             var next := c
                             next.state := edge.target
                             next.blind := true
-                            queue.add(next)
+                            reach(net, next, s, var reached)
                         Tokens: pass
     var result: List[Config] := []
-    for key, stack in current do
-        let state := (key shr 30) - 1
-        if state < 0 or canMatch(net.states[state]) then
-            result.add(configOf(key, stack: stack))
+    for slot := 0 to reached.keys.length() - 1 do
+        let c := configAt(net, reached.keys[slot], stack: reached.stacks[slot])
+        if c.state < 0 or canMatch(net.states[c.state]) then
+            result.add(c)
     return result
 
 function canMatch(edges: List[AtnEdge]): Boolean
@@ -453,7 +634,7 @@ function canMatch(edges: List[AtnEdge]): Boolean
     return false
 
 { The configurations after a token of `kind`. }
-function advanced(net: Network, configs: List[Config], kind: Integer): List[Config]
+function advanced(net: Network, configs: List[Config], kind: Integer, local: Boolean): List[Config]
     var result: List[Config] := []
     for c in configs do
         if c.state >= 0 then
@@ -462,8 +643,19 @@ function advanced(net: Network, configs: List[Config], kind: Integer): List[Conf
                     var next := c
                     next.state := edge.target
                     next.blind := true
+                    if local then
+                        next.precedence := 0
+                    { it only matters for the start of a loop }
+                    next.suppressed := false
                     result.add(next)
     return result
+
+{ The alternative of all of `configs`, if it is the same one. }
+function onlyAlternative(configs: List[Config]): Option[Integer]
+    if configs.length() = 0 then
+        return None
+    let first := configs[0].alternative
+    return if configs.all(c => c.alternative = first) then Some(first) else None
 
 { The predicates that can matter for `decision`: those it can reach without a token or an
   action. This looks at all callers of a rule that ends, so it can be a few too many. }
@@ -495,7 +687,7 @@ export function visiblePredicates(net: Network, decision: Integer): KindSet
 function ending(net: Network, configs: List[Config], local: Boolean, s: ref Stacks): List[Config]
     var result := for c in configs do if c.state < 0 then c
     var seen: Set[Config] := []
-    var current := advanced(net, configs, kind: 0)
+    var current := advanced(net, configs, kind: 0, local: local)
     while current.length() > 0 do
         var fresh: List[Config] := []
         for c in closure(net, current, local, s) do
@@ -504,7 +696,7 @@ function ending(net: Network, configs: List[Config], local: Boolean, s: ref Stac
                 fresh.add(c)
                 if c.state < 0 and not (c in result) then
                     result.add(c)
-        current := advanced(net, fresh, kind: 0)
+        current := advanced(net, fresh, kind: 0, local: local)
     return result
 
 { ----------------------------------------------------------------------- deciding }
@@ -532,10 +724,8 @@ function seedOf(d: AtnDecision, stack: Integer, precedence: Integer): List[Confi
 function withoutAlternative(d: AtnDecision): Option[Integer]
     return if LoopExit in d.numbers then Some(LoopExit) else None
 
-{ The test that hands a decision from local to full context: every state with its stack is
-  reached by several alternatives, and no state by only one. ANTLR needs only some such
-  group; this stays local longer, which costs cached lookahead but never a different
-  choice, since an alternative that is alone here is also alone in full context. }
+{ ANTLR's test that hands a decision from local to full context: some state with its stack
+  is reached by several alternatives, and no state by only one. }
 function conflicting(configs: List[Config]): Boolean
     var byStack: Map[Config, Integer] := [:]
     var byState: Map[Integer, Integer] := [:]
@@ -544,13 +734,13 @@ function conflicting(configs: List[Config]): Boolean
         let group := groupOf(c)
         byStack[group] := joined(byStack.getOr(group, default: c.alternative), c.alternative)
         byState[c.state] := joined(byState.getOr(c.state, default: c.alternative), c.alternative)
-    for _, alternative in byStack do
-        if alternative >= 0 then
-            return false
     for _, alternative in byState do
         if alternative >= 0 then
             return false
-    return configs.length() > 0
+    for _, alternative in byStack do
+        if alternative < 0 then
+            return true
+    return false
 
 function joined(a, b: Integer): Integer
     return if a = b then a else -1
@@ -682,18 +872,19 @@ function targetOf(
         configs := ending(net, from, local: true, s: cache.stacks)
         cache.stacks.leftRule := true
     else
-        configs := closure(net, advanced(net, from, kind), local: true, s: cache.stacks)
+        configs := advanced(net, from, kind, local: true)
+        { with one alternative left it doesn't matter where the rules go on }
+        if onlyAlternative(configs) is None then
+            configs := closure(net, configs, local: true, s: cache.stacks)
     if cache.stacks.leftRule then
         cache.states[source].leaving.add(kind)
     let target := stateFor(cache, decision, precedence: precedence, configs: configs)
     if configs.length() = 0 then
         resolve(cache, target, withoutAlternative(net.decisions[decision]))
-    else
-        let first := configs[0].alternative
-        if configs.all(c => c.alternative = first) then
-            resolve(cache, target, Some(first))
-        else if kind = 0 or conflicting(configs) then
-            resolve(cache, target, None)
+    else if onlyAlternative(configs) is Some(alternative) then
+        resolve(cache, target, Some(alternative))
+    else if kind = 0 or conflicting(configs) then
+        resolve(cache, target, None)
     cache.states[source].next[kind] := target
     return target
 
@@ -785,7 +976,7 @@ function predictInContext(
         return NoAlternative(at: at, expected: kindSet())
     while true do
         let kind := tokens[at].kind
-        let next := advanced(net, configs, kind)
+        let next := advanced(net, configs, kind, local: false)
         if kind = 0 then
             let ends := ending(net, configs, local: false, s: s)
             if ends.length() > 0 then
@@ -801,6 +992,8 @@ function predictInContext(
                 at: at,
                 expected: if isEmpty(expected) then kindSet([0]) else expected,
             )
+        if onlyAlternative(next) is Some(choice) then
+            return choice
         configs := closure(net, next, local: false, s: s)
         if settled(configs) is Some(choice) then
             return choice

@@ -510,6 +510,10 @@ procedure addSequence(
 { Adds `e`, which is in rule `rule`, between two states. Calls of rules stay edges, so that
   prediction carries its callers along. }
 procedure addExpr(var a: GrammarAnalysis, e: Expr, from, target: Integer, rule: Integer)
+    { as ANTLR's tool, a choice of single tokens is one set }
+    if isTokenSet(e) then
+        addEdge(var a, from, AtnEdge(kind: AtnEdgeKind.Tokens, target: target, tokens: tokensOf(a, e)))
+        return
     case e.body of
         Sequence(items):
             addSequence(var a, items, from, target, rule: rule)
@@ -606,6 +610,13 @@ procedure addExpressionRule(var a: GrammarAnalysis, i: Integer, start, stop: Int
     )
     a.loopDecision[i] := decision
 
+{ Whether a rule's alternatives are single tokens without labels, each its own. One token
+  then chooses between them, so the network has them as one set, as ANTLR's tool does. }
+function isTokenSetRule(a: GrammarAnalysis, alternatives: List[Alternative]): Boolean
+    let bodies := for x in alternatives do x.body
+    let single := alternatives.all(x => x.label = "" and isSingleToken(x.body))
+    return single and not needsPrediction(a, bodies)
+
 procedure buildNetwork(var a: GrammarAnalysis)
     for i := 0 to a.rules.length() - 1 do
         let start := newState(var a)
@@ -616,6 +627,11 @@ procedure buildNetwork(var a: GrammarAnalysis)
             addExpressionRule(var a, i, start, stop)
         else if alternatives.length() = 1 then
             addExpr(var a, alternatives[0].body, start, stop, rule: i)
+        else if isTokenSetRule(a, alternatives) then
+            var tokens := kindSet()
+            for x in alternatives do
+                include(var tokens, other: tokensOf(a, x.body))
+            addEdge(var a, start, AtnEdge(kind: AtnEdgeKind.Tokens, target: stop, tokens: tokens))
         else
             let bodies := for x in alternatives do x.body
             let decision := addChoice(var a, bodies, start, stop, rule: i)
