@@ -15,6 +15,7 @@ the grammar's own that the lexer and the parser call. The work is described in
 - [The generated code](#the-generated-code)
 - [Lexer modes](#lexer-modes)
 - [`EOF` in lexer rules](#eof-in-lexer-rules)
+- [Unicode properties](#unicode-properties)
 - [Island grammars](#island-grammars)
 - [Hooks](#hooks)
 - [Indentation: restarting lines](#indentation-restarting-lines)
@@ -37,6 +38,7 @@ pasthon/test.sh --quick # the same without building a parser for each case
 | Directory | |
 |---|---|
 | `generator/` | the program: grammar front end, checks, lexer and parser generators, the interpreter |
+| `tools/` | what writes the Unicode tables of the generator |
 | `runtime/` | the units that generated code uses: `LindeboomLexer`, `LindeboomParser`, `LindeboomPrediction`, `LindeboomDiagnostics`, `LindeboomSets` |
 | `examples/` | the examples of the Nim version as Pasthon programs, and grammars with modes and hooks |
 | `tests/` | the cases recorded from the Nim version's tests, samples, golden files |
@@ -77,7 +79,8 @@ can't call. Then it generates the parser, builds it with `pst` together with the
 unit and a small driver program, and runs that. `pst` is found in the `PATH` (`pst.exe`
 on Windows), unless `PST` names it. The program is kept in `$XDG_CACHE_HOME/lindeboom`
 (or `~/.cache/lindeboom`; on Windows `%LOCALAPPDATA%\lindeboom\cache`), by a hash of
-the grammar, the hooks and the runtime, so only the first `parse` after a change waits for the compiler.
+the grammar, the hooks and the runtime, so only the first `parse` after a change waits
+for the compiler.
 
 ## The generated code
 
@@ -207,6 +210,35 @@ with `LAST : '.' EOF ;` and `DOT : '.' ;`, a `.` at the very end is a `LAST`. No
 starts at the end of the input, so an alternative of only `EOF` next to others never
 makes a token, and a rule that can match nothing else is an error. So are an `EOF` in a
 loop, and one with something after it that needs a character.
+
+## Unicode properties
+
+A character set can have `\p{...}`, the characters with a Unicode property, and `\P{...}`,
+those without it:
+
+```antlr
+ID : [\p{L}_] [\p{L}\p{Mn}\p{Nd}_]* ;
+```
+
+The names are ANTLR's; case doesn't count, and `-` is `_`:
+
+| Property | Written as |
+|---|---|
+| general category, or a group of them | `Lu`, `Uppercase_Letter`, `General_Category=Lu`; `L`, `Letter` |
+| binary property | `White_Space`, `Alphabetic`, `ID_Start`, `Emoji`, and the short names, such as `Alpha` |
+| script | `Latin`, `Script=Latin` |
+| block | `InGreek_And_Coptic`, `Block=Greek_And_Coptic` |
+| grapheme cluster break | `Grapheme_Cluster_Break=Extend` |
+
+Also ANTLR's are `Alnum`, `Blank`, `XDigit` and `EmojiPresentation=EmojiDefault`,
+`=TextDefault` and `=Text`, and that `Control` is all of `C`, where `Cc` is only the
+control characters. Its other properties with values, such as `Line_Break=...`, and
+those about normalization aren't there. A property can't be the end of a range, or in a
+literal.
+
+The sets are those of Unicode 18.0.0; ANTLR 4.13.2 has 15.0, so a few characters differ.
+`tools/WriteUnicodeSets.pst` writes them to `generator/UnicodeSets.pst` from the files
+that `tools/fetch-ucd.sh` fetches. A parser only has the tables of its own lexer.
 
 ## Island grammars
 
@@ -367,8 +399,8 @@ version's, as the recorded cases check. Where they differ:
 - `reworded` stands for the `formatter` argument.
 - The modes, hooks, `restartsLine` and `hidden` above are new, and so is the lexer
   command `more`, so the message for an unknown command names it too. `EOF` can be used
-  in lexer rules. A lexer rule that refers to itself is still an error, and its message
-  points to modes.
+  in lexer rules, and `\p{...}` in character sets. A lexer rule that refers to itself is
+  still an error, and its message points to modes.
 - Alternatives of one rule can have the same label, as alternatives of different rules
   can. They share a node kind, whose accessors fit all of them: an `Option` for a son that
   some don't have, a list for one that some can have more than once. Each keeps its own

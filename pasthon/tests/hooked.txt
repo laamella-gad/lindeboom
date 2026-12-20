@@ -1828,3 +1828,59 @@ s
     ├── always: ID "s"
     ├── many: ID "t"
     └── many: ID "u"
+
+===== Unicode properties in character sets
+----- grammar
+grammar T;
+s : (ID | NUM | GREEK | UPPER | OTHER)* EOF ;
+GREEK : [\p{Script=Greek}]+ ;
+UPPER : [\p{Lu}-] [\p{Lu}-]+ ;
+ID    : [\p{L}\p{Nl}_] [\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}_]* ;
+NUM   : [\p{Nd}]+ ;
+WS    : [\p{White-Space}]+ -> skip ;
+OTHER : ~[\p{L}\p{Nd}] | [\P{L}] ;
+----- input
+été x٣ ٣٤ αβγ 漢字_1 𝒳 É-Ü +
+----- output
+s
+├── ID "été"
+├── ID "x٣"
+├── NUM "٣٤"
+├── GREEK "αβγ"
+├── ID "漢字_1"
+├── ID "𝒳"
+├── UPPER "É-Ü"
+└── OTHER "+"
+
+===== Unicode properties in a generated lexer
+----- grammar
+grammar T;
+s : &isFine WORD* EOF ;
+WORD : [\p{InGreek_And_Coptic}\p{Latin}]+ ;
+WS   : [\p{Zs}]+ -> skip ;
+----- hooks
+export function isFine(view: TView): Boolean
+    return true
+----- input
+αé ß
+----- output
+s
+├── WORD "αé"
+└── WORD "ß"
+
+===== Unicode properties, wrongly
+----- grammar
+grammar T;
+s : (A | B | C | D | E)* EOF ;
+A : [\p{Nope}] ;
+B : '\p{L}' ;
+C : [\p{L}-z] ;
+D : [a-\p{L}] ;
+E : [\pL] ;
+----- output
+T.ldb:3:5: error: unknown Unicode property 'Nope'
+T.ldb:4:5: error: a Unicode property can only be in a character set, as in [\p{L}]
+T.ldb:5:5: error: a Unicode property cannot be the end of a range in character set [\p{L}-z]
+T.ldb:6:5: error: a Unicode property cannot be the end of a range in character set [a-\p{L}]
+T.ldb:7:5: error: invalid escape sequence '\p'
+5 errors

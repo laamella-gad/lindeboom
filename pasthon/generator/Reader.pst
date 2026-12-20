@@ -8,7 +8,8 @@ unit Reader
   report every problem they find. }
 
 uses (
-    GrammarModel, LdbParser, LdbTree, LindeboomDiagnostics from "../runtime", LindeboomParser from "../runtime", Strings
+    CharRanges, GrammarModel, LdbParser, LdbTree, LindeboomDiagnostics from "../runtime",
+    LindeboomParser from "../runtime", Properties, Strings
 )
 
 const
@@ -90,11 +91,33 @@ function readChar(
         'u': return unicodeEscape(var s, cs, var at, pos)
         else: return invalidEscape(var s, pos, Some(c))
 
+{ Whether an escape for a Unicode property, `\p` or `\P`, is at `at`. }
+function atProperty(cs: List[Char], at: Integer): Boolean
+    return at + 2 < cs.length() and cs[at] = '\\' and cs[at + 1] in ['p', 'P'] and cs[at + 2] = '\{'
+
+{ The characters of `\p\{name}` at `at`, or the others for `\P`. `at` is moved after it. }
+function readProperty(var s: State, cs: List[Char], var at: Integer, pos: SourcePos): List[CodeRange]
+    let isNegated := cs[at + 1] = 'P'
+    inc(var at, 3)
+    var name: List[Char] := []
+    while at < cs.length() and cs[at] <> '}' do
+        name.add(cs[at])
+        inc(var at)
+    inc(var at)
+    if charactersWith(textFrom(name)) is Some(ranges) then
+        return if isNegated then complement(normalized(ranges)) else ranges
+    error(var s.d, pos, message: "unknown Unicode property '{textFrom(name)}'")
+    { something, so that the set isn't empty as well }
+    return [CodeRange(low: 0, high: 0)]
+
 function literalText(var s: State, n: LdbNode): String
     let cs := inside(n)
     var result: List[Char] := []
     var at := 0
     while at < cs.length() do
+        if atProperty(cs, at) then
+            error(var s.d, pos(n), message: "a Unicode property can only be in a character set, as in [\\p\{L}]")
+            return "?"
         let code := readChar(var s, cs, var at, pos(n), inSet: false)
         if code >= $D800 and code <= $DFFF then
             error(var s.d, pos(n), message: "a surrogate is not a character")
@@ -108,11 +131,20 @@ function setRanges(var s: State, n: LdbNode): List[CodeRange]
     let cs := inside(n)
     var result: List[CodeRange] := []
     var at := 0
+    let atEnd := "a Unicode property cannot be the end of a range in character set [{textFrom(cs)}]"
     while at < cs.length() do
+        if atProperty(cs, at) then
+            result := concat(result, readProperty(var s, cs, var at, pos(n)))
+            if at + 1 < cs.length() and cs[at] = '-' then
+                error(var s.d, pos(n), message: atEnd)
+            continue
         let low := readChar(var s, cs, var at, pos(n), inSet: true)
         var high := low
         if at + 1 < cs.length() and cs[at] = '-' then
             inc(var at)
+            if atProperty(cs, at) then
+                error(var s.d, pos(n), message: atEnd)
+                continue
             high := readChar(var s, cs, var at, pos(n), inSet: true)
             if high < low then
                 error(var s.d, pos(n), message: "reversed range in character set [{textFrom(cs)}]")

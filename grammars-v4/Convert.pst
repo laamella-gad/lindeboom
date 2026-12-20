@@ -298,8 +298,6 @@ function atomOf(var c: Converter, a: G4Node, var isRight: Boolean, isLexer: Bool
             return if strings.length() = 1 then text(strings[0]) else "{text(strings[0])}..{text(strings[1])}"
         CharSet:
             let set := text(a)
-            if set.find(part: "\\p") is Some(_) or set.find(part: "\\P") is Some(_) then
-                note(var c, "unicode-property", a, what: set)
             return if c.caseInsensitive then caselessSet(set) else set
         Wildcard:
             return "."
@@ -432,7 +430,11 @@ function caselessSet(set: String): String
     var added: List[String] := []
     var i := 1
     while i < cs.length() - 1 do
-        if cs[i] = '\\' then
+        if cs[i] = '\\' and cs[i + 1] in ['p', 'P'] then
+            while cs[i] <> '}' and i < cs.length() - 1 do  { a Unicode property }
+                inc(var i)
+            inc(var i)
+        else if cs[i] = '\\' then
             i := i + 2
         else if i + 2 < cs.length() - 1 and cs[i + 1] = '-' and cs[i + 2] <> '\\' then
             let low := "{cs[i]}"

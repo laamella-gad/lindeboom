@@ -41,4 +41,4 @@ Tests are the behavior spec.
 ## Generated files
 
 - Never hand-edit generated lexers and parsers (`*_lexer.nim`, `*_parser.nim`, `*Lexer.pst`, `*Parser.pst`, `*Tree.pst`); regenerate them with `bin/lindeboom gen <grammar.ldb>` or `bin/lindeboom-pst gen <grammar.ldb>`, or with the build.
-- The only generated files that are checked in are the self-hosted front ends (`src/lindeboom/grammar/ldb_{lexer,parser}.nim`, `pasthon/generator/Ldb*.pst`), which a clean checkout needs to build.
+- The only generated files that are checked in are the self-hosted front ends (`src/lindeboom/grammar/ldb_{lexer,parser}.nim`, `pasthon/generator/Ldb*.pst`) and `pasthon/generator/UnicodeSets.pst`, which a clean checkout needs to build. `pasthon/tools/WriteUnicodeSets.pst` writes the last one.

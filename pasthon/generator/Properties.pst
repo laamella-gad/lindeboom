@@ -1,0 +1,67 @@
+unit Properties
+
+{ The characters of a Unicode property, by the names ANTLR knows: `L` or `Letter`,
+  `White_Space`, `Latin` or `Script=Latin`, `InGreek` or `Block=Greek`. Case doesn't count,
+  and `-` is `_`. }
+
+uses GrammarModel, Strings, UnicodeSets
+
+{ What `table` has after `name=`, in words. }
+function entry(table, name: String): Option[List[String]]
+    let start := "\n{name}= "
+    let rest := "\n{table}".split(separator: start)
+    if rest.length() < 2 then
+        return None
+    let words := rest[1].split(separator: ";")[0].replace(target: "\n", replacement: " ").split(separator: " ")
+    return Some(for word in words do if word <> "" then word)
+
+function rangesOf(words: List[String]): List[CodeRange]
+    var result: List[CodeRange] := []
+    for word in words do
+        if word.startsWith(prefix: "@") then
+            let other := entry(UnicodeRanges, word.slice(1, word.byteLength())).value()
+            result := concat(result, rangesOf(other))
+        else
+            let ends := for end in word.split(separator: "-") do parseInteger(end, base: 16).value()
+            result.add(CodeRange(low: ends[0], high: ends[ends.length() - 1]))
+    return result
+
+{ `Script=Latin` with the short name of the property, as the tables have it. }
+function withShortProperty(name: String): String
+    let long := ["general_category=", "script=", "block=", "grapheme_cluster_break="]
+    let short := ["gc=", "sc=", "blk=", "gcb="]
+    for i := 0 to long.length() - 1 do
+        if name.startsWith(prefix: long[i]) then
+            return "{short[i]}{name.slice(long[i].byteLength(), name.byteLength())}"
+    return name
+
+{ The characters with property `name`, or None if there is no such property. }
+export function charactersWith(name: String): Option[List[CodeRange]]
+    let plain := withShortProperty(name.toLowerCase().replace(target: "-", replacement: "_"))
+    var names := [plain, "sc={plain}"]
+    if plain.startsWith(prefix: "in") then
+        names.add("blk={plain.slice(2, plain.byteLength())}")
+    for x in names do
+        if entry(UnicodeRanges, x) is Some(words) then
+            return Some(rangesOf(words))
+        if entry(UnicodeAliases, x) is Some(target) then
+            return Some(rangesOf(entry(UnicodeRanges, target[0]).value()))
+    return None
+
+test "properties by their names"
+    let spaces := charactersWith("White_Space").value()
+    assert spaces[0] = CodeRange(low: 9, high: 13)
+    for name in ["white-space", "WSpace", "space"] do
+        assert charactersWith(name) = Some(spaces)
+    for names in [
+        ["L", "Letter", "gc=L", "General_Category=Letter"],
+        ["Latin", "Latn", "Script=Latin", "sc=latn"],
+        ["InLatin_1_Supplement", "Block=Latin_1_Sup"],
+        ["Grapheme_Cluster_Break=L", "GCB=L"],
+        ["Extended_Pictographic", "EP"],
+    ] do
+        let first := charactersWith(names[0])
+        assert first is Some(_)
+        assert names.all(n => charactersWith(n) = first), names[0]
+    for name in ["", "Nope", "Script=Nope", "gc=White_Space", "lu=", "@l"] do
+        assert charactersWith(name) is None, name

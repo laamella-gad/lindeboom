@@ -1,7 +1,7 @@
 ---
 id: 42
 title: Unicode properties in character sets
-status: open
+status: done
 labels: [pasthon, grammar, lexer]
 ---
 
@@ -36,16 +36,28 @@ Read in ANTLR 4.13.2 (the source is fetched to `~/.cache/lindeboom/antlr4/4.13.2
 
 ## Tasks
 
-- [ ] Generate the sets from the Unicode Character Database files
-      (UnicodeData.txt, PropList.txt, DerivedCoreProperties.txt, Scripts.txt,
-      Blocks.txt, …) into a Pasthon unit, with the Unicode version written
-      down; a script in the repository does it, not ICU.
-- [ ] Start with general categories (short and long names), binary
-      properties, scripts and `Name=Value` for General_Category, Script and
-      Block; name matching as ANTLR's (case ignored, `-` as `_`).
-- [ ] `\p{...}` and `\P{...}` in literals and in `[...]`; an unknown
-      property is an error that names it; a property as a range end is an
-      error.
-- [ ] Check that the DFA's character classes stay small with large sets.
-- [ ] Leave out the other enumerated properties (Grapheme_Cluster_Break, …)
-      and the emoji ones until a grammar needs them; say so in the README.
+- [x] Generate the sets from the Unicode Character Database files into a Pasthon unit:
+      `pasthon/tools/fetch-ucd.sh` and `WriteUnicodeSets.pst` write
+      `generator/UnicodeSets.pst`, for Unicode 18.0.0, the version of Pasthon's std.
+- [x] General categories, binary properties, scripts and blocks, and `Name=Value` for
+      General_Category, Script and Block; names as ANTLR's.
+- [x] `\p{...}` and `\P{...}` in `[...]`; an unknown property and one that ends a range
+      are errors. Not in literals, as ANTLR refuses it there too:
+      `CharSupport.getStringFromGrammarStringLiteral` doesn't know `\p`, whatever
+      `EscapeSequenceParsing` reads.
+- [x] The DFA stays small: an identifier of `L`, `Nl`, `Mn`, `Mc`, `Nd` and `Pc` with
+      numbers and white space has 117 classes of bytes, and the grammar parses in 40 ms.
+- [x] Grapheme_Cluster_Break and `EmojiPresentation=` are there as well, as Graphemes.g4
+      uses them. The other enumerated properties and those of
+      DerivedNormalizationProps.txt are not.
+
+## Result
+
+No project in grammars-v4 fails on an escape any more. Projects that match ANTLR fully
+went from 360 to 366, those that fail `check` from 61 to 47, and 6049 of 7684 examples
+parse as ANTLR expects (5469 of 6962 before). The others of the 24 now show their next
+problem, mostly a mode switch with nothing to go back to and lexer rules that refer to
+themselves.
+
+Pasthon's issue #403 asks for these sets in its std; `UnicodeSets.pst` and the tool can go
+when it has them.

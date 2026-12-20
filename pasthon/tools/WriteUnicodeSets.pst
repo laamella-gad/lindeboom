@@ -1,0 +1,230 @@
+program WriteUnicodeSets
+
+{ Writes `generator/UnicodeSets.pst`, the sets of `\p\{...}`, from the Unicode Character
+  Database, which `fetch-ucd.sh` fetches:
+
+      pst run pasthon/tools/WriteUnicodeSets.pst -- "$(pasthon/tools/fetch-ucd.sh)" \
+          pasthon/generator/UnicodeSets.pst
+
+  The names are ANTLR's (`UnicodeDataTemplateController`), in lower case: the general
+  categories by their short names, the binary properties by their long ones, and
+  `sc=`, `blk=` and `gcb=` with the short names of scripts, blocks and grapheme cluster
+  breaks. Everything else is an alias of one of those. }
+
+uses Env, Files, IO, Paths, Strings
+
+type
+    Range = record
+        low: Integer
+        high: Integer
+
+    Writer = record
+        dir: Path
+        { The sets by name, in the order to write them. }
+        names: List[String]
+        sets: Map[String, List[Range]]
+        { Other sets that a set includes. }
+        unions: Map[String, List[String]]
+        aliases: Map[String, String]
+        aliasNames: List[String]
+
+const
+    MaxCode = $10FFFF
+
+function fieldsOf(line: String): List[String]
+    let text := if line.find("#") is Some(at) then line.slice(0, at) else line
+    return if text.trim() = "" then [] else for f in text.split(";") do f.trim()
+
+function linesOf(w: Writer, name: String): List[String]
+    return open(w.dir.resolve(rest: name)).value().readAll().value().toLines()
+
+function hex(s: String): Integer
+    return parseInteger(s, base: 16).value()
+
+function rangeOf(s: String): Range
+    let ends := s.split("..")
+    return Range(low: hex(ends[0]), high: hex(ends[ends.length() - 1]))
+
+function key(s: String): String
+    return s.toLowerCase().replace(target: "-", replacement: "_").replace(target: " ", replacement: "_")
+
+procedure addRange(var w: Writer, name: String, r: Range)
+    if not (name in w.sets) then
+        w.names.add(name)
+        w.sets[name] := []
+    w.sets[name].add(r)
+
+procedure addAlias(var w: Writer, alias, name: String)
+    if alias <> name then
+        if not (alias in w.aliases) then
+            w.aliasNames.add(alias)
+        w.aliases[alias] := name
+
+{ In order, with those that touch joined. }
+function joined(ranges: List[Range]): List[Range]
+    ranges.sort(key: r => r.low)
+    var result: List[Range] := []
+    for r in ranges do
+        let last := result.length() - 1
+        if last >= 0 and r.low <= result[last].high + 1 then
+            result[last].high := max(result[last].high, r.high)
+        else
+            result.add(r)
+    return result
+
+{ `ranges` without `taken`. }
+function without(ranges, taken: List[Range]): List[Range]
+    var result: List[Range] := []
+    let gaps := joined(taken)
+    for r in ranges do
+        var low := r.low
+        for t in gaps do
+            if t.high >= low and t.low <= r.high then
+                if t.low > low then
+                    result.add(Range(low: low, high: t.low - 1))
+                low := t.high + 1
+        if low <= r.high then
+            result.add(Range(low: low, high: r.high))
+    return result
+
+procedure addSet(var w: Writer, name: String, ranges: List[Range])
+    for r in ranges do
+        addRange(var w, name, r)
+
+{ Gives `name` the characters that no set whose name starts with `prefix` has. }
+procedure addRest(var w: Writer, name, prefix: String)
+    var taken: List[Range] := []
+    for other in w.names do
+        if other.startsWith(prefix) then
+            taken := concat(taken, w.sets[other])
+    addSet(var w, name, without([Range(low: 0, high: MaxCode)], taken))
+
+procedure addCategories(var w: Writer)
+    var first := 0
+    var next := 0
+    for line in linesOf(w, "UnicodeData.txt") do
+        let f := line.split(";")
+        let code := hex(f[0])
+        { a range is given by its first and last characters }
+        if f[1].endsWith(", First>") then
+            first := code
+        else
+            let low := if f[1].endsWith(", Last>") then first else code
+            if low > next then
+                addRange(var w, "cn", Range(low: next, high: low - 1))
+            addRange(var w, key(f[2]), Range(low: low, high: code))
+            next := code + 1
+    addRange(var w, "cn", Range(low: next, high: MaxCode))
+    let categories := for n in w.names do n
+    for group in ["c", "l", "m", "n", "p", "s", "z"] do
+        w.names.add(group)
+        w.unions[group] := for n in categories do if n.startsWith(group) then n
+    w.names.add("lc")
+    w.unions["lc"] := ["ll", "lt", "lu"]
+
+{ The properties of a file with a range and a name on each line. `prefix`, such as
+  `sc=`, goes in front of the names. }
+procedure addFile(var w: Writer, file, prefix: String, shorts: Map[String, String])
+    for line in linesOf(w, file) do
+        let f := fieldsOf(line)
+        if f.length() = 2 then
+            let long := key(f[1])
+            addRange(var w, "{prefix}{shorts.getOr(long, default: long)}", rangeOf(f[0]))
+
+{ The short name of each long one, for the values of property `property`. }
+function shortNames(w: Writer, property: String): Map[String, String]
+    var result: Map[String, String] := [:]
+    for line in linesOf(w, "PropertyValueAliases.txt") do
+        let f := fieldsOf(line)
+        if f.length() >= 3 and f[0] = property then
+            for i := 1 to f.length() - 1 do
+                result[key(f[i])] := key(f[1])
+    return result
+
+procedure addNames(var w: Writer)
+    for line in linesOf(w, "PropertyValueAliases.txt") do
+        let f := fieldsOf(line)
+        if f.length() < 3 or not (f[0] in ["gc", "sc", "blk", "GCB"]) then
+            continue
+        let property := key(f[0])
+        for i := 1 to f.length() - 1 do
+            if property = "gc" then
+                addAlias(var w, key(f[i]), key(f[1]))
+                addAlias(var w, "gc={key(f[i])}", key(f[1]))
+            else
+                addAlias(var w, "{property}={key(f[i])}", "{property}={key(f[1])}")
+    { as in ANTLR, where `Control` is the group too }
+    addAlias(var w, "control", "c")
+    for line in linesOf(w, "PropertyAliases.txt") do
+        let f := fieldsOf(line)
+        if f.length() >= 2 and key(f[1]) in w.sets then
+            for name in f do
+                addAlias(var w, key(name), key(f[1]))
+    addAlias(var w, "ep", "extended_pictographic")
+
+{ The sets that ANTLR has from ICU or makes itself. }
+procedure addOwn(var w: Writer)
+    for name, others in ["alnum": ["alphabetic", "nd"], "xdigit": ["hex_digit", "nd"], "blank": ["zs"]] do
+        w.names.add(name)
+        w.unions[name] := others
+    w.sets["blank"] := [Range(low: 9, high: 9)]
+    let emoji := w.sets["emoji"]
+    let shownAsEmoji := w.sets["emoji_presentation"]
+    addSet(var w, "emojipresentation=emojidefault", shownAsEmoji)
+    addSet(var w, "emojipresentation=textdefault", without(emoji, shownAsEmoji))
+    addSet(var w, "emojipresentation=text", without([Range(low: 0, high: MaxCode)], emoji))
+
+function shown(r: Range): String
+    let low := r.low.toHex()
+    return if r.low = r.high then low else "{low}-{r.high.toHex()}"
+
+{ `words` after `head`, in lines that continue with a space. }
+procedure writeWords(var lines: List[String], current: String, words: List[String])
+    for word in words do
+        if current.byteLength() + word.byteLength() > 100 then
+            lines.add("        {current}")
+            current := ""
+        current := "{current} {word}"
+    lines.add("        {current};")
+
+let target := path(args()[1])
+var w := Writer(dir: path(args()[0]), names: [], sets: [:], unions: [:], aliases: [:], aliasNames: [])
+addCategories(var w)
+for file in [
+    "PropList.txt",
+    "DerivedCoreProperties.txt",
+    "emoji/emoji-data.txt",
+    "extracted/DerivedBinaryProperties.txt",
+] do
+    addFile(var w, file, "", [:])
+addFile(var w, "Scripts.txt", "sc=", shortNames(w, "sc"))
+addRest(var w, "sc=zzzz", "sc=")
+addFile(var w, "Blocks.txt", "blk=", shortNames(w, "blk"))
+addRest(var w, "blk=nb", "blk=")
+addFile(var w, "auxiliary/GraphemeBreakProperty.txt", "gcb=", shortNames(w, "GCB"))
+addRest(var w, "gcb=xx", "gcb=")
+addOwn(var w)
+addNames(var w)
+let firstLine := linesOf(w, "DerivedCoreProperties.txt")[0]
+let version := firstLine.split("-")[1].split(".txt")[0]
+var lines := [
+    "generated", "unit UnicodeSets", "",
+    "\{ The sets of characters of the Unicode Character Database {version} that a property names.",
+    "  Written by tools/WriteUnicodeSets.pst: don't edit it here. }", "", "const",
+    "    export UnicodeVersion = \"{version}\"", "",
+    "    \{ `name= ranges;`, in hexadecimal. A `@name` stands for another set. }", "    export UnicodeRanges = \"\"\"",
+]
+for name in w.names do
+    let others := for n in w.unions.getOr(name, default: []) do "@{n}"
+    writeWords(var lines, "{name}=", concat(others, for r in joined(w.sets.getOr(name, default: [])) do shown(r)))
+lines.add("        \"\"\"")
+lines.add("")
+lines.add("    \{ `alias= name;`. }")
+lines.add("    export UnicodeAliases = \"\"\"")
+for alias in w.aliasNames do
+    lines.add("        {alias}= {w.aliases[alias]};")
+lines.add("        \"\"\"")
+let out := create(target).value()
+_ := out.writeAll("{lines.join(separator: "\n")}\n").value()
+_ := out.close().value()
+writeln("{w.names.length()} sets, {w.aliasNames.length()} aliases")
