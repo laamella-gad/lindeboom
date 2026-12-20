@@ -6,7 +6,7 @@ same trees and diagnostics for them; the root `README.md` describes those gramma
 parse tree and the errors, and this file only says what is different. Three things are
 new and exist only here: lexer modes, predicates, and hooks, which are routines of
 the grammar's own that the lexer and the parser call. The work is described in
-`issues/0031` to `issues/0037`.
+`issues/`, from `0031` on.
 
 ## Contents
 
@@ -19,11 +19,13 @@ the grammar's own that the lexer and the parser call. The work is described in
 - [Indentation: restarting lines](#indentation-restarting-lines)
 - [Differences from the Nim version](#differences-from-the-nim-version)
 - [Pasthon's own grammar](#pasthons-own-grammar)
+- [ANTLR's grammars](#antlrs-grammars)
 - [Speed](#speed)
 
 ## Building and testing
 
-It needs the Pasthon compiler, `pst`, and nothing else; `PST` names another one.
+It needs the Pasthon compiler, `pst`, of Turbo Pasthon v0.17, and nothing else; `PST`
+names another one.
 
 ```sh
 pasthon/build.sh        # bin/lindeboom-pst, and the parsers of the examples
@@ -38,13 +40,17 @@ pasthon/test.sh --quick # the same without building a parser for each case
 | `examples/` | the examples of the Nim version as Pasthon programs, and grammars with modes and hooks |
 | `tests/` | the cases recorded from the Nim version's tests, samples, golden files |
 
+It runs on Linux and on Windows. For Windows, build it with
+`pst release pasthon/generator/Lindeboom.pst --target windows -o lindeboom.exe`. The
+recorded cases pass there too (run under Wine).
+
 The front end is generated from `generator/Ldb.ldb`, and its three units are checked in
 so that a clean checkout builds; `build.sh` regenerates them, and `test.sh` checks that
 they are a fixpoint. Other generated units are not checked in. `tests/golden/` has
 copies of the units generated for five grammars: after a deliberate change to the code
 generator, copy the new ones over them, as `<Unit>.pst.golden`.
 
-`tests/cases.txt` holds 1,238 cases recorded from the Nim version's tests, with their
+`tests/cases.txt` holds 1,245 cases recorded from the Nim version's tests, with their
 outcomes: `Cases` runs each with the interpreter, again with the full-context
 prediction only, and (without `--quick`) through a generated parser, and expects the
 Nim version's tokens, trees and diagnostics each time.
@@ -67,9 +73,10 @@ over the generated units.
 
 `parse` runs the interpreter, unless the grammar has hooks, which the interpreter
 can't call. Then it generates the parser, builds it with `pst` together with the hooks
-unit and a small driver program, and runs that. The program is kept in
-`$XDG_CACHE_HOME/lindeboom` (or `~/.cache/lindeboom`), by a hash of the grammar, the
-hooks and the runtime, so only the first `parse` after a change waits for the compiler.
+unit and a small driver program, and runs that. `pst` is found in the `PATH` (`pst.exe`
+on Windows), unless `PST` names it. The program is kept in `$XDG_CACHE_HOME/lindeboom`
+(or `~/.cache/lindeboom`; on Windows `%LOCALAPPDATA%\lindeboom\cache`), by a hash of
+the grammar, the hooks and the runtime, so only the first `parse` after a change waits for the compiler.
 
 ## The generated code
 
@@ -351,8 +358,10 @@ version's, as the recorded cases check. Where they differ:
 ## Pasthon's own grammar
 
 `examples/pasthon` has Pasthon's grammar, from its `SPEC.md`, as the largest grammar
-Lindeboom has: indentation, end markers in comments, strings with placeholders, text
-blocks, comments that nest, and words that are keywords in one place only. Its hooks
+Lindeboom has. It describes the language as it was at Turbo Pasthon v0.12: what later
+releases changed, such as `try` before `for`, `if` and `case`, is not in it yet. It has
+indentation, end markers in comments, strings with placeholders, text blocks, comments
+that nest, and words that are keywords in one place only. Its hooks
 are in `PasthonHooks.pst`. `PasthonSyntax.pst` checks what isn't about the shape of
 the tree (what can be assigned to, chained comparisons, a unit's statements), and
 `PasthonMessages.pst` gives the syntax errors the compiler's codes and words.
@@ -365,12 +374,31 @@ in 150 and the same position in 143. On 3,000 damaged files (lines dropped, swap
 cut, characters inserted), the first error has the same code in 93% and the same
 position in 93% of those rejected. The compiler converted to use this parser gives the
 same syntax tree for every valid test file, and builds itself; issue 37 has the
-details.
+details. These numbers are from v0.12.
+
+## ANTLR's grammars
+
+`grammars-v4/` (at the top of the repository) converts the grammars of
+[antlr/grammars-v4](https://github.com/antlr/grammars-v4) to `.ldb`, then checks each one
+and parses its examples with `lindeboom-pst` (issue 40):
+
+```sh
+grammars-v4/run.py            # all projects; or name some: run.py lua json
+```
+
+`fetch.sh` downloads the grammars, at a fixed commit, into the cache; `Convert.pst` is
+the converter, a program of its own rather than a command of the tool. Each project's
+grammar, the converter's notes on what it dropped or changed, and the results go to
+`grammars-v4/out/`, and the summary to [`grammars-v4/report.md`](../grammars-v4/report.md):
+how many projects parse their examples as ANTLR does, what the converter drops and in how
+many grammars, and why the others fail. Issues 41 to 46 are about the most common
+reasons.
 
 ## Speed
 
-Generated parsers take about three times as long as the Nim version's (`-d:release`),
-with the same algorithm: 4.0 s against 1.2 s for 1.9 MB of Lua, 0.8 s against 0.25 s
-for 2.4 MB of JSON. Most of the difference is reference counting in the code the
-Pasthon compiler makes. The Pasthon grammar parses Turbo Pasthon's test files in
-1.5 s, against 0.9 s for the compiler's hand-written parser.
+Generated parsers, built with `pst release`, take 1.6 to 2 times as long as the Nim
+version's (`-d:release`), with the same algorithm: 1.15 s against 0.73 s for 1.9 MB of
+Lua, 0.31 s against 0.15 s for 2.4 MB of JSON (Turbo Pasthon v0.17, the best of five
+runs). Most of the difference is reference counting in the code the Pasthon compiler
+makes. With v0.12, the Pasthon grammar parsed Turbo Pasthon's test files in 1.5 s,
+against 0.9 s for the compiler's hand-written parser.

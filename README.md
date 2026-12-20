@@ -21,7 +21,11 @@ as plain Nim modules. The parser builds a parse tree that you walk with
 A second version, written in [Turbo Pasthon](https://github.com/matozoid/turbo_pasthon)
 and generating Pasthon, is in [`pasthon/`](pasthon/README.md). It gives the same trees
 and diagnostics, and also has lexer modes, predicates and hooks, which this one doesn't.
-This Nim version now gets only bug fixes.
+New work goes there, and this Nim version now gets only bug fixes. This file describes
+the grammar language and the tool for both, and `pasthon/README.md` says what the
+Pasthon version adds or does differently. [`grammars-v4/`](grammars-v4/report.md)
+converts ANTLR's collection of grammars for the Pasthon version and reports how far they
+get.
 
 ## Contents
 
@@ -200,7 +204,8 @@ others are parser rules. Comments are `// ...` and `/* ... */`.
 
 The format is ANTLR 4's, without what needs target-language code, and
 with the `indentation` block added. Not supported: actions and semantic
-predicates, lexer modes (`mode`, `pushMode`, `popMode`), grammar imports
+predicates, lexer modes (`mode`, `pushMode`, `popMode`; the Pasthon version has
+modes and predicates in its own form), grammar imports
 and `lexer grammar` / `parser grammar` files, rule arguments and return
 values, `options` other than `tabWidth`, channels other than `HIDDEN`, and
 indirect left recursion. Those are syntax errors or are reported by
@@ -229,7 +234,9 @@ fragment DIGIT : [0-9] ;
 | `NAME` | another lexer rule, inlined |
 
 A `fragment` rule makes no token of its own; other lexer rules use it.
-Lexer rules cannot refer to themselves, directly or through others.
+Lexer rules cannot refer to themselves, directly or through others. (In the
+Pasthon version, lexer modes give what that is used for, such as comments
+that nest.)
 
 After `->`, commands say what happens to the match: `skip` drops it,
 `channel(HIDDEN)` makes a hidden token, which the parser ignores, and
@@ -514,6 +521,10 @@ In `examples/`:
 - `miniml`: an eager, statically typed functional language with a type
   checker, interpreter, and REPL, after plzoo's MiniML;
 - `minipy`: the grammar of a small Python-like language, with indentation.
+
+The Pasthon version has these as Pasthon programs in `pasthon/examples/`,
+and more that use its lexer modes and hooks, among them Turbo Pasthon's own
+grammar.
 
 Lindeboom's own grammar front end is generated from
 `src/lindeboom/grammar/ldb.ldb`. Planned work is in [`issues/`](issues/README.md).
