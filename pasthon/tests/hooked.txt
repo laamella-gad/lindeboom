@@ -1614,3 +1614,140 @@ C : 'c' -> more, skip ;
 ----- output
 T.ldb:4:12: error: lexer command 'more' goes with no other command: the rule that ends the token says what it becomes
 1 error
+
+===== EOF at the end of a comment
+----- grammar
+grammar T;
+s : (ID | DOT_END | DOT)* EOF ;
+LINE    : '//' .*? ('\n' | EOF) -> skip ;
+HASH    : '#' ~[\n]* NL_EOF -> channel(HIDDEN) ;
+BLOCK   : '/*' .*? ('*/' | EOF) -> skip ;
+DOT_END : '.' EOF ;
+DOT     : '.' ;
+ID      : [a-z]+ ;
+WS      : [ \n]+ -> skip ;
+fragment NL_EOF : '\n' | EOF ;
+----- input
+a // b
+c # d
+e /* f */ g . h
+----- output
+s
+├── ID "a"
+├── ID "c"
+├── ID "e"
+├── ID "g"
+├── DOT "."
+└── ID "h"
+----- input
+a // b
+----- output
+s
+└── ID "a"
+----- input
+a # b
+----- output
+s
+└── ID "a"
+----- input
+a /* b
+----- output
+s
+└── ID "a"
+----- input
+a //
+----- output
+s
+└── ID "a"
+----- input
+a..
+----- output
+s
+├── ID "a"
+├── DOT "."
+└── DOT_END "."
+
+===== EOF as an alternative next to others starts no token
+----- grammar
+grammar T;
+s : (ID | NL)* EOF ;
+ID  : [a-z]+ ;
+NL  : ' '* ('\n' | EOF) ;
+WS  : ' ' -> skip ;
+----- input
+a  
+b  
+----- output
+s
+├── ID "a"
+├── NL "  \n"
+├── ID "b"
+└── NL "  "
+----- input
+a
+----- output
+s
+└── ID "a"
+
+===== EOF that ends a token changes the mode
+----- grammar
+grammar T;
+modes {
+  DEFAULT : rules ID OPEN; on OPEN -> push Text;
+  Text    : rules CHARS CLOSE; on CLOSE -> pop;
+}
+s : ID* EOF ;
+ID    : [a-z]+ ;
+OPEN  : '(' -> skip ;
+CHARS : [a-z]+ -> skip ;
+CLOSE : ('!' | '?') ('\n' | EOF) -> skip ;
+----- input
+a(b!
+----- output
+s
+└── ID "a"
+----- input
+a(b
+----- output
+input:1:2: error: '(' is not closed before the end of the input
+1 error
+s
+└── ID "a"
+
+===== EOF in a rule with a hook, in a generated lexer
+----- grammar
+grammar T;
+s : (ID | NOTE)* EOF ;
+NOTE : '#' ~[\n]* ('\n' | EOF) @trim ;
+ID   : [a-z]+ ;
+WS   : [ \n]+ -> skip ;
+----- hooks
+export procedure trim(var lexer: Lexer)
+    if byteAt(lexer, lexer.stop - 1) = 10 then
+        setStop(var lexer, lexer.stop - 1)
+----- input
+a #b
+c #d
+----- output
+s
+├── ID "a"
+├── NOTE "#b"
+├── ID "c"
+└── NOTE "#d"
+
+===== EOF in lexer rules, wrongly
+----- grammar
+grammar T;
+s : (A | B | C | D | E)* EOF ;
+A : 'a' EOF 'b' ;
+B : 'b' ('c' | EOF)* ;
+C : EOF ;
+D : F | EOF EOF? ;
+E : 'e' (EOF | 'x') 'y'? EOF ;
+fragment F : EOF ;
+----- output
+T.ldb:3:13: error: nothing can match after 'EOF': the input ends there
+T.ldb:4:9: error: 'EOF' cannot be repeated: the input ends once
+T.ldb:5:1: error: lexer rule 'C' matches only the end of the input, where no token starts
+T.ldb:6:1: error: lexer rule 'D' matches only the end of the input, where no token starts
+4 errors

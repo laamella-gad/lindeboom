@@ -12468,7 +12468,7 @@ grammar
 grammar
 | grammar G;
 | a : X ; X : EOF ;
-> g.ldb:2:13: error: 'EOF' cannot be used in lexer rules
+> g.ldb:2:9: error: lexer rule 'X' matches only the end of the input, where no token starts
 
 grammar
 | grammar G;

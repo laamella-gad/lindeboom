@@ -80,5 +80,6 @@ export function lexerTables(g: Grammar, v: TokenVocabulary, var d: Diagnostics):
         modes: dfa.modes,
         changes: if hasChanges then changesOf(nfa, dfa) else [],
         hooks: if hasHooks then hookNumbers(nfa, dfa) else [],
+        atEnd: dfa.atEnd,
         indentation: if g.indentation is Some(block) then indentationOf(g, block, v, var d),
     )

@@ -63,6 +63,9 @@ type
         { For each state that accepts, the number of the hook to run, or -1. Empty without
           hooks. }
         export hooks: List[Integer] := []
+        { For each state the one that accepts when the input ends there, by an `EOF` in a
+          lexer rule, or -1. Empty if no rule has one. }
+        export atEnd: List[Integer] := []
 
     export LexerToken = record
         { A place in the grammar's enum of token kinds; 0 is the end of the input. }
@@ -281,6 +284,11 @@ export function scan(var l: Lexer, failing: Integer := 0): Integer
         inc(var k)
         if l.tables.acceptKind[state] >= 0 then
             l.accepted := state
+            l.stop := k
+    if state >= 0 and k = l.source.length() and l.tables.atEnd.length() > 0 then
+        { as in ANTLR, a match that takes the end of the input counts as the longer one }
+        if l.tables.atEnd[state] >= 0 then
+            l.accepted := l.tables.atEnd[state]
             l.stop := k
     if l.accepted < 0 or l.tables.hooks.length() = 0 then
         return -1

@@ -14,6 +14,7 @@ the grammar's own that the lexer and the parser call. The work is described in
 - [The command-line tool](#the-command-line-tool)
 - [The generated code](#the-generated-code)
 - [Lexer modes](#lexer-modes)
+- [`EOF` in lexer rules](#eof-in-lexer-rules)
 - [Island grammars](#island-grammars)
 - [Hooks](#hooks)
 - [Indentation: restarting lines](#indentation-restarting-lines)
@@ -192,6 +193,21 @@ TEXT        : (~[(*]+ | '(' | '*') -> more ;
 `more` goes with no other command. Input that ends before such a token is finished is
 an error where it starts.
 
+## `EOF` in lexer rules
+
+A lexer rule can have `EOF` at the end of an alternative, for text that the end of the
+input closes as well, such as a comment on the last line:
+
+```antlr
+LINE : '//' .*? ('\n' | EOF) -> skip ;
+```
+
+`EOF` takes no characters. A match that has it counts as the longer one, as in ANTLR:
+with `LAST : '.' EOF ;` and `DOT : '.' ;`, a `.` at the very end is a `LAST`. No token
+starts at the end of the input, so an alternative of only `EOF` next to others never
+makes a token, and a rule that can match nothing else is an error. So are an `EOF` in a
+loop, and one with something after it that needs a character.
+
 ## Island grammars
 
 An island grammar describes only the parts of a text it is about, the islands, and lets
@@ -350,8 +366,9 @@ version's, as the recorded cases check. Where they differ:
   byte offsets are those of the input.
 - `reworded` stands for the `formatter` argument.
 - The modes, hooks, `restartsLine` and `hidden` above are new, and so is the lexer
-  command `more`, so the message for an unknown command names it too. A lexer rule
-  that refers to itself is still an error, and its message points to modes.
+  command `more`, so the message for an unknown command names it too. `EOF` can be used
+  in lexer rules. A lexer rule that refers to itself is still an error, and its message
+  points to modes.
 - A lexer rule that loses every one-character input to an earlier catch-all such as
   `.` gets a warning.
 

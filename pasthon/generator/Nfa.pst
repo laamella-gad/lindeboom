@@ -16,7 +16,8 @@ uses (
 )
 
 type
-    { Matches a byte from `low` to `high`, or nothing if `low` is -1. }
+    { Matches a byte from `low` to `high`, or nothing if `low` is -1. `EndSymbol` stands for
+      the end of the input. }
     export NfaEdge = record
         export target: Integer
         export low: Integer
@@ -56,6 +57,10 @@ type
         group: Integer
         { What a match of the current rule does to the mode. }
         change: Integer
+
+const
+    { Comes after the 256 bytes; only an `EOF` in a lexer rule matches it. }
+    export EndSymbol = 256
 
 function newState(var b: Builder, isNonGreedy: Boolean := false): Integer
     let state := NfaState(edges: [], accept: -1, isNonGreedy: isNonGreedy, group: b.group)
@@ -153,6 +158,10 @@ function addExpr(var b: Builder, e: Expr, state: Integer): Integer
         Literal(text):
             return addText(var b, state, text)
         TokenRef(name):
+            if name = "EOF" then
+                let stop := newState(var b)
+                addEdge(var b, state, NfaEdge(target: stop, low: EndSymbol, high: EndSymbol))
+                return stop
             let rule := b.g.rules[b.rules[name]]
             return addAlternatives(var b, for a in rule.alternatives do a.body, state)
         Predicate(_):

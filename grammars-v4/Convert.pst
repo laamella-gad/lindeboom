@@ -673,6 +673,34 @@ procedure rewriteRecursion(var c: Converter)
             note(var c, "recursion-counted", r.node, what: "{r.name}, to {CountedLevels} levels")
         c.file := outer
 
+{ ----------------------------------------------------------------------- rules of only EOF (issue 43) }
+
+{ Whether every alternative of a lexer rule is `EOF`. }
+function isOnlyEnd(r: LexerRule): Boolean
+    return sonsOf(r.node, G4NodeKind.Alternative).all(a => isEndAlternative(a))
+
+function isEndAlternative(a: G4Node): Boolean
+    let es := elementsOf(a).getOr([])
+    return es.length() = 1 and refersTo(es[0], "EOF") and atomIn(es[0]).kind = G4NodeKind.TokenRef
+
+{ Takes out the tokens that are only `EOF`. ANTLR makes one only after `more`, for a construct
+  that isn't closed, which Lindeboom reports by itself. The name stays a token, as a parser
+  rule or a `type()` can have it. }
+procedure dropEndRules(var c: Converter)
+    let dropped := for r in c.lexerRules do if not r.isFragment and isOnlyEnd(r) then r
+    for r in dropped do
+        let outer := c.file
+        c.file := r.file
+        note(var c, "eof-rule", r.node, what: r.name)
+        c.file := outer
+        if not (r.name in c.tokens) then
+            c.tokens.add(r.name)
+        c.defined.remove(r.name)
+        for i := 0 to c.modes.length() - 1 do
+            c.modes[i].rules := for name in c.modes[i].rules do if name <> r.name then name
+            c.modes[i].changes := for x in c.modes[i].changes do if not x.startsWith(prefix: "on {r.name} ->") then x
+    c.lexerRules := for r in c.lexerRules do if r.isFragment or not isOnlyEnd(r) then r
+
 { ----------------------------------------------------------------------- the grammar }
 
 function grammarText(c: Converter, name: String): String
@@ -747,6 +775,7 @@ procedure convert(dir: Path, out: Path): Err[String]
     )
     let main := try mainGrammar(dir, var c.notes)
     try convertFile(var c, main)
+    dropEndRules(var c)
     rewriteRecursion(var c)
     { lexer rules that a parser grammar uses without a lexer grammar: as many as the
       grammar has, only from the same directory }

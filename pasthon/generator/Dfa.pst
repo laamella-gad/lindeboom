@@ -22,6 +22,9 @@ type
         export next: List[Integer]
         { For each state a place in the NFA's `accepts`, or -1. }
         export accepts: List[Integer]
+        { For each state the one that accepts when the input ends there, by an `EOF` in a
+          lexer rule, or -1. Empty if no rule has one. }
+        export atEnd: List[Integer]
         { Those of the NFA, with their `starts` as states here. }
         export modes: List[LexerMode]
         { The groups that win somewhere. }
@@ -45,9 +48,10 @@ type
 function threadTo(nfa: LexerNfa, target: Integer, isNonGreedy: Boolean): Thread
     return 2 * target + (if isNonGreedy or nfa.states[target].isNonGreedy then 1 else 0)
 
-{ The class of each byte, numbered from low to high. }
-function byteClasses(nfa: LexerNfa): List[Integer]
-    var startsClass := for i := 0 to 256 do false
+{ The class of each byte, numbered from low to high, and then one of its own for
+  `EndSymbol` if a rule has an `EOF`. }
+function symbolClasses(nfa: LexerNfa): List[Integer]
+    var startsClass := for i := 0 to EndSymbol + 1 do false
     for s in nfa.states do
         for e in s.edges do
             if e.low >= 0 then
@@ -59,6 +63,8 @@ function byteClasses(nfa: LexerNfa): List[Integer]
         if b > 0 and startsClass[b] then
             inc(var class)
         classes.add(class)
+    if nfa.states.any(s => s.edges.any(e => e.low = EndSymbol)) then
+        classes.add(class + 1)
     return classes
 
 function walker(nfa: LexerNfa): Walker
@@ -115,12 +121,13 @@ function acceptOf(nfa: LexerNfa, threads: List[Thread], var dfa: LexerDfa): Inte
     return winner
 
 function subsets(nfa: LexerNfa): LexerDfa
-    let classes := byteClasses(nfa)
+    let classes := symbolClasses(nfa)
     var dfa := LexerDfa(
         classes: classes,
-        classCount: classes[255] + 1,
+        classCount: classes[classes.length() - 1] + 1,
         next: [],
         accepts: [],
+        atEnd: [],
         modes: nfa.modes,
         matched: [],
         shadowedBy: [:],
@@ -286,7 +293,26 @@ function minimized(nfa: LexerNfa, dfa: LexerDfa): LexerDfa
     dfa.accepts := accepts
     return dfa
 
+{ Moves the transitions on `EndSymbol`, the last class, to `atEnd`, so that the lexer needs
+  no class for it. }
+procedure splitEnd(var dfa: LexerDfa)
+    if dfa.classes.length() <= EndSymbol then
+        return
+    let last := dfa.classCount - 1
+    var next: List[Integer] := []
+    for i := 0 to dfa.next.length() - 1 do
+        let target := dfa.next[i]
+        if i mod dfa.classCount < last then
+            next.add(target)
+        else
+            dfa.atEnd.add(if target >= 0 and dfa.accepts[target] >= 0 then target else -1)
+    dfa.next := next
+    dfa.classes.removeLast()
+    dfa.classCount := last
+
 export function lexerDfa(nfa: LexerNfa): LexerDfa
     var dfa := subsets(nfa)
     dropDeadEnds(var dfa)
-    return minimized(nfa, dfa)
+    dfa := minimized(nfa, dfa)
+    splitEnd(var dfa)
+    return dfa

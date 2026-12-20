@@ -137,7 +137,7 @@ procedure checkLexerExpr(var c: Checker, r: Rule, e: Expr)
             message := "parser rule '{name}' cannot be used in lexer rule '{r.name}'"
         TokenRef(name):
             if name = "EOF" then
-                message := "'EOF' cannot be used in lexer rules"
+                pass  { see `checkEndOfInput` }
             else if name in c.declared then
                 let use := "cannot be used in lexer rule '{r.name}'"
                 message := "token '{name}' has no lexer rule and {use}"
@@ -303,6 +303,57 @@ procedure checkEmpty(var c: Checker)
                 if e.body is Loop(x) then
                     if matchesEmpty(x.inner, r.isLexer, emptyRules) then
                         error(var c.d, e.pos, message: "loop body can match empty input")
+
+{ ----------------------------------------------------------------------- EOF in lexer rules }
+
+function isEnd(e: Expr): Boolean
+    case e.body of
+        TokenRef(name): return name = "EOF"
+        else: return false
+
+{ Whether `e` can match no character, only the end of the input or nothing. }
+function takesNothing(e: Expr, rules: Set[String]): Boolean
+    case e.body of
+        Sequence(items): return items.all(x => takesNothing(x, rules))
+        Choice(items): return items.all(x => takesNothing(x, rules))
+        Optional(x): return takesNothing(x.inner, rules)
+        Loop(x): return takesNothing(x.inner, rules)
+        TokenRef(name): return name = "EOF" or name in rules
+        Predicate(_): return true
+        Action(_): return true
+        else: return false
+
+{ An `EOF` in a lexer rule matches at the end of the input, without taking anything. No
+  token starts there, so a rule needs more than that. An `EOF` in a rule that others use is
+  not followed there: `ESC : '\\' (. | EOF) ;` can be used inside a string. }
+procedure checkEndOfInput(var c: Checker)
+    let emptyRules := findEmptyRules(c.g)
+    var endRules: Set[String] := []
+    var before := -1
+    while endRules.length() > before do
+        before := endRules.length()
+        for r in c.g.rules do
+            if r.isLexer and r.alternatives.all(a => takesNothing(a.body, endRules)) then
+                endRules.add(r.name)
+    for r in c.g.rules do
+        if not r.isLexer then
+            continue
+        if not r.isFragment and r.name in endRules and not (r.name in emptyRules) then
+            let message := "lexer rule '{r.name}' matches only the end of the input, where no token starts"
+            error(var c.d, r.pos, message: message)
+        for a in r.alternatives do
+            for e in allExprs(a.body) do
+                case e.body of
+                    Sequence(items):
+                        for i := 0 to items.length() - 2 do
+                            let rest := for k := i + 1 to items.length() - 1 do items[k]
+                            if isEnd(items[i]) and rest.any(x => not matchesEmpty(x, true, emptyRules)) then
+                                let message := "nothing can match after 'EOF': the input ends there"
+                                error(var c.d, items[i + 1].pos, message: message)
+                    Loop(x):
+                        if allExprs(x.inner).any(i => isEnd(i)) then
+                            error(var c.d, e.pos, message: "'EOF' cannot be repeated: the input ends once")
+                    else: pass
 
 { ----------------------------------------------------------------------- unused names }
 
@@ -495,6 +546,7 @@ export procedure checkGrammar(g: Grammar, var d: Diagnostics)
     checkRules(var c)
     checkLexerRecursion(var c)
     checkEmpty(var c)
+    checkEndOfInput(var c)
     checkUnused(var c)
     checkIndentation(var c)
     if g.restartsLine and g.indentation is None then

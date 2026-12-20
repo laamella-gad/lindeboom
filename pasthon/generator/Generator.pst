@@ -262,6 +262,8 @@ export function lexerUnit(
         numberLines(var lines, "Changes", tables.changes)
     if tables.hooks.length() > 0 then
         numberLines(var lines, "HookNumbers", tables.hooks)
+    if tables.atEnd.length() > 0 then
+        numberLines(var lines, "AtEnd", tables.atEnd)
     line(var lines, 1, text: "Tables = LexerTables(")
     line(var lines, 2, text: "classes: Classes,")
     line(var lines, 2, text: "classCount: {tables.classCount},")
@@ -290,6 +292,8 @@ export function lexerUnit(
         line(var lines, 2, text: "changes: Changes,")
     if tables.hooks.length() > 0 then
         line(var lines, 2, text: "hooks: HookNumbers,")
+    if tables.atEnd.length() > 0 then
+        line(var lines, 2, text: "atEnd: AtEnd,")
     line(var lines, 1, text: ")")
     let kinds := "places in `{kindType}`"
     for text in [

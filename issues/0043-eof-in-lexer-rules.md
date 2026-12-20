@@ -1,7 +1,7 @@
 ---
 id: 43
 title: EOF in lexer rules
-status: open
+status: done
 labels: [pasthon, grammar, lexer]
 ---
 
@@ -32,13 +32,23 @@ Read in ANTLR 4.13.2 (the source is fetched to `~/.cache/lindeboom/antlr4/4.13.2
 
 ## Tasks
 
-- [ ] Allow `EOF` in lexer rules: at the end of the input it matches without
-      consuming, and in the DFA a state that can step over `EOF` accepts when
-      the input ends there.
-- [ ] Refuse `EOF` that is followed by something that must match a character,
-      and `EOF` in a loop (ANTLR: never matches, error 186).
-- [ ] Decide what a rule of only `EOF` does. In ANTLR it fires only after
-      `more` (or on empty input); its use is reporting an unclosed construct
-      in a mode, which issue 41's error for input that ends inside a mode does
-      without a rule. Refuse it, or allow it only in a mode.
-- [ ] Cases: a comment at the very end with and without a newline.
+- [x] Allow `EOF` in lexer rules. It is a 257th symbol of the NFA and the DFA
+      (`EndSymbol`); its column of the table becomes `LexerTables.atEnd`, the state
+      that accepts when the input ends, which is empty for a grammar without `EOF`.
+      As in ANTLR, a match that takes it counts as the longer one.
+- [x] Refuse `EOF` that is followed by something that must match a character, and
+      `EOF` in a loop. Only where it is written: ANTLR's own grammars have
+      `ESC : '\\' (. | EOF) ;` inside strings and loops, where the `EOF` just never
+      leads anywhere.
+- [x] A rule of only `EOF` is refused, also in a mode: the error for input that ends
+      inside a mode or after `more` (issue 41) does what it is for. An alternative
+      of only `EOF` next to others is allowed, and never makes a token
+      (`NL : '\n' | EOF ;`). The converter takes the rules of only `EOF` out, as
+      `eof-rule` in its notes.
+- [x] Cases: in `pasthon/tests/hooked.txt`, one of them through a generated lexer.
+
+## Result
+
+`EOF` stops no grammar of grammars-v4 any more. Of the 24 it stopped, 14 now parse all
+their examples as ANTLR does, 6 some or none, 1 has no examples, and 3 (antlr4,
+prolog, rexx) stop at a lexer rule that refers to itself.
