@@ -1,7 +1,7 @@
 ---
 id: 47
 title: Predict as ANTLR does, and at least as fast
-status: open
+status: done
 labels: [pasthon, parser, performance]
 ---
 
@@ -53,12 +53,25 @@ Read in `ParserATNSimulator.java` and `PredictionMode.java` of 4.13.2. Ours diff
       differ, all after a syntax error, where `..` and `and` now group as the grammar
       says. The full-context predictions are as many as ANTLR's (1012 and 881 for
       hypertalk and snowflake; 88 against 83 for plsql).
-- [ ] Decide on the differences that remain, below.
-- [ ] html: `github.html` (52 KB) takes 28 s, ANTLR 12 s (11.5 s again). Both spend it in
-      full-context predictions, which read far ahead in that grammar; ours makes 332 of
-      them at about 85 ms each, ANTLR 698 at about 17 ms. To find out: whether ours reads
-      further, or is slower per token (the closure allocates its tables for every token).
-      11 of html's 21 examples still take longer than the report's 30 s.
+- [ ] Decide on the differences that remain, below. Left open when the issue was closed.
+- [x] html: `github.html` (52 KB) takes 28 to 31 s, ANTLR 11.5 s. Both make the same 698
+      full-context predictions, all at `htmlElement`'s
+      `TAG_CLOSE (htmlContent TAG_OPEN TAG_SLASH TAG_NAME TAG_CLOSE)?`: an element without
+      its close tag (`<br>`, `<meta>`) can only be told apart by reading on to the close
+      tags around it, up to the whole document (10,200 tokens). That makes html quadratic
+      for ANTLR too. Ours read 3.3M tokens in all, ANTLR 3.8M (in its exact-ambiguity mode,
+      which reads a little further), so the work is the same and the difference is its cost:
+      about 21 closure steps per token, at about 400 ns a step against ANTLR's 170.
+      `perf` on a `--profile` build: `reach` 27%, `closure` 26%, `settled` 9%, the heap 9%;
+      across them reference counting and copy-on-write (`rt_release`, `rt_unique`,
+      `rt_memory`) about 30%, hash maps about 15%. Keeping slots in arrays per state instead
+      of a fresh `Map` per closure gave 9%. 11 of html's 21 examples still take longer
+      than the report's 30 s.
+      Left as it is: the grammar causes it. Any element may either have a close tag or
+      not, and close tags don't have to match the name, so only counting close tags to the
+      end of the input tells them apart (in `github.html` 12 of 696 elements have none).
+      A grammar that gives only the void elements (`br`, `img`, `meta`...) a rule without
+      content decides each element one token ahead.
 
 ## Result
 
