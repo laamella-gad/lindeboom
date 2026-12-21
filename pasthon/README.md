@@ -26,7 +26,7 @@ the grammar's own that the lexer and the parser call. The work is described in
 
 ## Building and testing
 
-It needs the Pasthon compiler, `pst`, of Turbo Pasthon v0.18, and nothing else; `PST`
+It needs the Pasthon compiler, `pst`, of Turbo Pasthon v0.19, and nothing else; `PST`
 names another one.
 
 ```sh

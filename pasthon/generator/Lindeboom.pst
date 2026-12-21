@@ -63,12 +63,12 @@ function reportAll(d: Diagnostics): Boolean
 { Reads, checks and analyzes a grammar, the parser rules only if `parser`. Reports what is
   wrong; the error is then the exit status. }
 function load(grammarPath: Path, parser: Boolean): Result[Loaded, Integer]
-    let source := readBytes(grammarPath)
+    let source := grammarPath.readBytes()
     if source is Ok(text) then
         var d := diagnostics(grammarPath.toString())
         if readGrammar(text, var d) is Some(read) then
             var g := read
-            if readBytes(hooksPath(g, grammarPath)) is Ok(hooks) then
+            if hooksPath(g, grammarPath).readBytes() is Ok(hooks) then
                 g := withHooksUnit(g, text: ofBytes(hooks))
             if not hasErrors(d) then
                 checkGrammar(g, var d)
@@ -93,8 +93,8 @@ function check(grammarPath: Path): Result[Integer, Integer]
 
 { ----------------------------------------------------------------------- generating }
 
-procedure writeText(file: Path, text: String): Err[String]
-    if writeFile(file, text) is Err(_) then
+procedure writeOut(file: Path, text: String): Err[String]
+    if file.writeText(text) is Err(_) then
         return Err("cannot write '{file.toString()}'")
     writeln("wrote {file.toString()}")
 
@@ -106,7 +106,7 @@ procedure copyRuntime(dir: Path): Err[String]
         let fileName := "Lindeboom{name}.pst"
         let file := try open(source.resolve(rest: fileName))
         { a copy is generated too: `pst fmt` formats the runtime here, not the copy }
-        try writeText(dir.resolve(rest: fileName), text: "generated\n{try file.readAll()}")
+        try writeOut(dir.resolve(rest: fileName), text: "generated\n{try file.readAll()}")
 
 { The directory of the grammar at `grammarPath`, where its hooks are, from `dir`, as the
   generated code names it; "" if it's the same one. }
@@ -141,9 +141,9 @@ procedure writeUnits(
         hooksDir: hooksDir,
     )
     let tree := treeUnit(a, grammarFile, runtimeDir: runtimeDir)
-    try writeText(dir.resolve(rest: "{base}Tree.pst"), text: tree)
-    try writeText(dir.resolve(rest: "{base}Lexer.pst"), text: lexer)
-    try writeText(dir.resolve(rest: "{base}Parser.pst"), text: parserUnit(
+    try writeOut(dir.resolve(rest: "{base}Tree.pst"), text: tree)
+    try writeOut(dir.resolve(rest: "{base}Lexer.pst"), text: lexer)
+    try writeOut(dir.resolve(rest: "{base}Parser.pst"), text: parserUnit(
         a,
         grammarFile,
         runtimeDir: runtimeDir,
@@ -205,7 +205,7 @@ function runHooked(
 
 function parse(grammarPath: Path, inputPath: Path, options: Options): Result[Integer, Integer]
     let l := try load(grammarPath, parser: true)
-    if readBytes(inputPath) is Ok(source) then
+    if inputPath.readBytes() is Ok(source) then
         if l.a is Some(a) then
             if options.tokens and not isEmpty(hooksOf(l.g, inLexer: true)) then
                 return Ok(runHooked(l, a, grammarPath, inputPath, rule: -1, tree: false))

@@ -13,7 +13,7 @@ Tests are the behavior spec.
 
 ## The Pasthon version
 
-- Read `~/dev/turbo_pasthon/docs/writing-pasthon.md` before writing Pasthon. It needs Turbo Pasthon v0.18; when a new release renames things, `docs/renames-v<version>.md` there says what to change.
+- Read `~/dev/turbo_pasthon/docs/writing-pasthon.md` before writing Pasthon. It needs Turbo Pasthon v0.19; when a new release renames things, `docs/renames-v<version>.md` there says what to change.
 - `pasthon/build.sh` builds `bin/lindeboom-pst` and generates the examples' parsers; `pasthon/test.sh` runs everything (`--quick` skips building a parser per case). `PST` names the compiler.
 - `pasthon/tests/cases.txt` holds the Nim version's test cases with their outcomes; the Pasthon version must keep giving the same tokens, trees and diagnostics.
 - `pasthon/generator/Ldb{Tree,Lexer,Parser}.pst` are generated but checked in, like the Nim front end; other generated `.pst` units are not. After a deliberate change to generated code, copy the new units over `pasthon/tests/golden/` (as `<Unit>.pst.golden`).

@@ -4,15 +4,6 @@ unit OutputFiles
 
 uses Env, Files, Paths, Strings
 
-export function readBytes(file: Path): Result[List[Byte], String]
-    let opened := try open(file)
-    return opened.readAllBytes()
-
-export procedure writeFile(file: Path, text: String): Err[String]
-    let created := try create(file)
-    try created.writeAll(text)
-    try created.close()
-
 { The path of directory `target` from directory `base`, both of which exist; from the root
   if they have nothing else in common. }
 export function pathFrom(base: Path, target: Path): Result[Path, String]

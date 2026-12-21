@@ -27,7 +27,7 @@ export function hookProblems(g: Grammar, grammarPath: Path, severity: String): L
         return []
     var text := ""
     let unitPath := hooksPath(g, grammarPath)
-    if readBytes(unitPath) is Ok(source) then
+    if unitPath.readBytes() is Ok(source) then
         text := ofBytes(source)
     var problems: List[String] := []
     for x in hookHeadings(g) do
@@ -211,7 +211,7 @@ function needAt(message: String, units: Map[String, String]): Option[String]
     return None
 
 function readText(file: Path): Result[String, String]
-    return Ok(ofBytes(try readBytes(file)))
+    return Ok(ofBytes(try file.readBytes()))
 
 { The program that parses with the grammar at `grammarPath`, built if it isn't in the cache. }
 export function hookedParser(
@@ -266,7 +266,7 @@ export function hookedParser(
 
     _ := try makeDirectories(cached)
     for name, text in units do
-        try writeFile(cached.resolve(rest: "{name}.pst"), text: text)
+        try cached.resolve(rest: "{name}.pst").writeText(text: text)
     let log := cached.resolve(rest: "log")
     let driverFile := cached.resolve(rest: "Driver.pst").toString()
     let status := try run(pst, ["build", driverFile, "-o", parser.toString()], output: Some(log))
@@ -279,5 +279,5 @@ export function hookedParser(
             if needAt(message, units) is Some(need) then
                 messages.add(need)
         return Err(messages.join(separator: "\n"))
-    try writeFile(cached.resolve(rest: "built"), text: "")
+    try cached.resolve(rest: "built").writeText(text: "")
     return Ok(parser)
