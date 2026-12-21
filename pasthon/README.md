@@ -26,7 +26,7 @@ the grammar's own that the lexer and the parser call. The work is described in
 
 ## Building and testing
 
-It needs the Pasthon compiler, `pst`, of Turbo Pasthon v0.17, and nothing else; `PST`
+It needs the Pasthon compiler, `pst`, of Turbo Pasthon v0.18, and nothing else; `PST`
 names another one.
 
 ```sh
@@ -301,7 +301,8 @@ A hook is a routine that the grammar names and the generated code calls. They ar
 a unit next to the grammar named after it, `<Name>Hooks.pst`, which the grammar's
 author writes. `&name` is a predicate, a function that says whether something may be
 matched; `@name` an action, a procedure that does something. Both work in lexer rules
-and in parser rules.
+and in parser rules. A hook can't have a name that Pasthon calls by itself, such as
+`next`, `toString` or `compare` (SPEC §4.10).
 
 In a lexer rule, a predicate decides whether the rule may match here, and an action
 gets the lexer with the token matched so far and can move its end:

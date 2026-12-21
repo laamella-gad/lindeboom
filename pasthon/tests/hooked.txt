@@ -601,7 +601,7 @@ s
 ----- grammar
 grammar T;
 // The state is the type that initialState() returns.
-s : (@next a)+ ;
+s : (@advance a)+ ;
 a : &isEven ID # alt1 | &isOdd ID # alt2 ;
 ID : [a-z]+ ;
 INT : [0-9]+ ;
@@ -614,7 +614,7 @@ type
 export function initialState(): Number
     return Number(i: 0)
 
-export procedure next(view: TView, n: TNode, var state: Number)
+export procedure advance(view: TView, n: TNode, var state: Number)
     inc(var state.i)
 
 export function isEven(view: TView, state: Number): Boolean
