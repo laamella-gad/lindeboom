@@ -213,6 +213,10 @@ export function isVariant(view: PasthonView, state: FileKind): Boolean
 export function isValue(view: PasthonView, state: FileKind): Boolean
     return not isVariant(view, state)
 
+{ In a pattern's parentheses: neither a name for the value nor a pattern. }
+export function isPatternValue(view: PasthonView, state: FileKind): Boolean
+    return not isBinding(view, state) and not isVariant(view, state)
+
 { A line with `let` outside brackets: a `let` with the directives before it. }
 export function isLetLine(view: PasthonView, state: FileKind): Boolean
     var depth := 0
@@ -230,6 +234,63 @@ export function isLetLine(view: PasthonView, state: FileKind): Boolean
             else: pass
         inc(var k)
     return false
+
+{ Whether a declaration starts here, after the directives before it: in a unit a call on the
+  line before a routine is a directive, not a statement. }
+export function isDeclaration(view: PasthonView, state: FileKind): Boolean
+    var k := 1
+    while true do
+        let word := lookText(view, k)
+        case look(view, k) of
+            Function, Procedure, Export, Unsafe: return true
+            NEWLINE:
+                { in a program a directive is on the line of the routine; a line before it is a statement }
+                if not state.isUnit then
+                    return false
+                inc(var k)
+            ID:
+                let next := look(view, k + 1)
+                if word = "test" and (next = PasthonTokenKind.DQuote or next = PasthonTokenKind.BLOCK_START) then
+                    return true
+                if word = "directive" and (next = PasthonTokenKind.ID or next = PasthonTokenKind.LBracket) then
+                    return true
+                if word = "operator" and (next = PasthonTokenKind.Function or next = PasthonTokenKind.Procedure) then
+                    return true
+                if word.startsWithCapital() and next <> PasthonTokenKind.ColonColon and next <> PasthonTokenKind.Dot then
+                    return false
+                { a directive: its name, maybe after its unit's, and its arguments }
+                inc(var k)
+                if look(view, k) = PasthonTokenKind.ColonColon or look(view, k) = PasthonTokenKind.Dot then
+                    k := k + 2
+                if look(view, k) = PasthonTokenKind.LParen then
+                    var depth := 0
+                    repeat
+                        case look(view, k) of
+                            LParen: inc(var depth)
+                            RParen: dec(var depth)
+                            EOF: return false
+                            else: pass
+                        inc(var k)
+                    until depth = 0
+                let after := look(view, k)
+                if not (after in [
+                    PasthonTokenKind.NEWLINE,
+                    PasthonTokenKind.ID,
+                    PasthonTokenKind.Function,
+                    PasthonTokenKind.Procedure,
+                    PasthonTokenKind.Export,
+                    PasthonTokenKind.Unsafe,
+                ]) then
+                    return false
+            else: return false
+    return false
+
+export function isStatement(view: PasthonView, state: FileKind): Boolean
+    return not isDeclaration(view, state)
+
+{ `not` that doesn't follow an operator, where `isOperand` takes it. }
+export function isNotOperand(view: PasthonView, state: FileKind): Boolean
+    return not isOperand(view, state)
 
 { An `else` belongs to the nearest `if`. }
 export function noElse(view: PasthonView, state: FileKind): Boolean

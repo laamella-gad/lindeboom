@@ -41,9 +41,9 @@ sep         : '::' | '.' ;
 
 topItem     : section
             | externBlock
-            | &inUnit (directive NEWLINE?)* declaration
-            | &inProgram directive* declaration
-            | statement
+            | &inUnit &isDeclaration (directive NEWLINE?)* declaration
+            | &inProgram &isDeclaration directive* declaration
+            | &isStatement statement
             ;
 declaration : 'export'? (&isOperator ID | 'unsafe')? signature NEWLINE
               INDENT contract* (statement | marker)+ DEDENT           # routine
@@ -163,7 +163,7 @@ caseLabel   : &isVariant variant                                      # variantL
 // A pattern: what is in its parentheses is a name for the value, or a pattern of its own,
 // or a value (one with a capital, after `::` or `.`, or more than a name).
 variant     : (ID sep)? ID '(' (&isBinding 'var'? ID | DISCARD | &isVariant variant
-                                | &isValue operation) ')' ;
+                                | &isPatternValue operation) ')' ;
 
 // The rest of a line after `:=` or `return`, which can end in a block.
 value       : 'try'? caseExpr
@@ -186,16 +186,16 @@ branch      : NEWLINE valueBlock | 'return' expr? | 'continue' | 'break' | expr 
 
 // ----------------------------------------------------------------- expressions
 
-// After a branch on the same line, `else` can start the next line.
-expr        : 'try'? 'if' expr 'then' branch (NEWLINE? 'else' 'if' expr 'then' branch)*
-              (NEWLINE? 'else' branch | &noElse)                      # ifExpr
+// After a branch on the same line, `else` can start the next line. `else if` is an `if`
+// in the `else` branch.
+expr        : 'try'? 'if' expr 'then' branch (NEWLINE? 'else' branch | &noElse)   # ifExpr
             | 'try'? forClause+ 'do' forBody                          # forExpr
             | lambdaHead (DISCARD ':=')? expr                         # lambda
             | operation                                               # operationExpr
             ;
 lambdaHead  : (loopName | '(' (lambdaParam (',' lambdaParam)*)? ')') '=>' ;
 lambdaParam : 'var'? loopName ;
-forBody     : 'if' expr 'then' forItem ('else' 'if' expr 'then' forItem)* ('else' forItem)?   # forIf
+forBody     : 'if' expr 'then' forItem ('else' forItem | &noElse)      # forIf
             | forClause+ 'do' forBody                                 # forNested
             | lambdaHead expr                                         # forLambda
             | operation                                               # forValue
@@ -212,7 +212,7 @@ operation   : operation arguments                                     # call
             | operation op=('+' | '-') operation                      # sum
             | operation op=('=' | '<>' | '<' | '<=' | '>' | '>=' | 'in') operation   # comparison
             | operation 'is' pattern                                  # isTest
-            | 'not' operation                                         # not
+            | &isNotOperand 'not' operation                           # not
             | operation 'and' operation                               # and
             | operation 'xor' operation                               # xor
             | operation 'or' operation                                # or
