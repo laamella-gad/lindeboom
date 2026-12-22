@@ -15,6 +15,7 @@ const
         PasthonNodeKind.VarDecl, PasthonNodeKind.If, PasthonNodeKind.While, PasthonNodeKind.Repeat, PasthonNodeKind.For,
         PasthonNodeKind.Case, PasthonNodeKind.Defer, PasthonNodeKind.Simple, PasthonNodeKind.Return,
         PasthonNodeKind.Assert, PasthonNodeKind.Discard, PasthonNodeKind.Expression,
+        PasthonNodeKind.SimpleStatementItem, PasthonNodeKind.PassStatement,
     ]
 
 type
@@ -41,7 +42,8 @@ function isBroken(n: PasthonNode): Boolean
 
 { The operation that `n`, an expression, consists of. }
 function operationOf(n: PasthonNode): Option[PasthonNode]
-    if n.kind = PasthonNodeKind.OperationExpr and n.sons.length() > 0 then
+    let wraps := n.kind = PasthonNodeKind.OperationExpr or n.kind = PasthonNodeKind.Place
+    if wraps and n.sons.length() > 0 then
         return Some(n.sons[0])
     return None
 
@@ -141,8 +143,9 @@ function isAssignable(n: PasthonNode): Boolean
 { Whether `n` is a call, or `try` with a call. }
 function isCall(n: PasthonNode): Boolean
     if operationOf(n) is Some(x) then
+        { `try x` is a statement too, for an `Err` alone }
         if x.kind = PasthonNodeKind.Prefix and x.sons.length() > 1 then
-            return isToken(x.sons[0], PasthonTokenKind.Try) and x.sons[1].kind = PasthonNodeKind.Call
+            return isToken(x.sons[0], PasthonTokenKind.Try)
         return x.kind = PasthonNodeKind.Call
     return false
 
@@ -199,46 +202,68 @@ procedure checkList(var d: Diagnostics, n: PasthonNode)
                 error(var d, pos(x), message: "E0040 {problem}")
             isFirst := false
 
-{ The order of a routine's contracts. }
-procedure checkContracts(var d: Diagnostics, n: PasthonNode)
-    var ensured := false
-    for x in n.sons do
-        if x.kind = PasthonNodeKind.Contract and x.sons.length() > 0 then
-            if isToken(x.sons[0], PasthonTokenKind.Ensures) then
-                ensured := true
-            else if ensured then
-                error(var d, pos(x), message: "E0040 'requires' must come before 'ensures'")
-
 { The word `operator` before a routine is no longer written. }
 procedure checkOperator(var d: Diagnostics, n: PasthonNode)
     for x in n.sons do
         if isToken(x, PasthonTokenKind.ID) and text(x) = "operator" then
             error(var d, pos(x), message: "E0051 {OperatorGone}")
 
-{ A type in an external block is a C record. }
+{ A type in an external block is a C record, or one that C only points to. }
 procedure checkExternTypes(var d: Diagnostics, n: PasthonNode)
-    for x in n.sons do
+    for item in n.sons do
+        if item.kind <> PasthonNodeKind.ExternType or item.sons.length() = 0 then
+            continue
+        let x := item.sons[0]
         if x.kind = PasthonNodeKind.TypeDecl and name(x).length() > 0 then
             if sonOf(x, PasthonNodeKind.TypeParameters) is Some(p) then
                 error(var d, pos(p), message: "E0903 a C record can't be generic")
             if sonOf(x, PasthonNodeKind.RecordType) is Some(r) then
                 if has(r, PasthonTokenKind.Wrapper) then
                     error(var d, pos(r), message: "E0903 a C record can't be a wrapper")
+                else if r.sons.length() > 0 and isToken(r.sons[0], PasthonTokenKind.ID) then
+                    let problem := "a C record can't be a 'resource record', which has a destroy hook"
+                    error(var d, pos(r), message: "E0903 {problem}")
                 for f in r.sons do
                     if f.kind = PasthonNodeKind.Field and has(f, PasthonTokenKind.ColonEq) then
                         error(var d, pos(f), message: "E0903 a C record field can't have a default")
-            else if not isBroken(x) then
+            else if sonOf(x, PasthonNodeKind.DistinctType) is Some(t) then
+                let problem := "a C record can't be a distinct type: declare that outside the external block"
+                error(var d, pos(t), message: "E0903 {problem}")
+            else if not isBroken(x) and sonOf(x, PasthonNodeKind.TraitType) is None then
                 let problem := "only records can be declared in an external block"
                 error(var d, pos(name(x)[0]), message: "E0903 {problem}")
 
-{ A `for` expression leaves something to put in the list. }
-procedure checkForIf(var d: Diagnostics, n: PasthonNode)
+{ `this` is the first parameter, with a type, but in a trait without one. }
+procedure checkThis(var d: Diagnostics, signature: PasthonNode, inTrait: Boolean)
+    if sonOf(signature, PasthonNodeKind.Parameters) is Some(list) then
+        var first := true
+        for p in list.sons do
+            if p.kind <> PasthonNodeKind.Parameter then
+                continue
+            for x in p.sons do
+                if isToken(x, PasthonTokenKind.This2) then
+                    let typed := has(p, PasthonTokenKind.Colon)
+                    if not first then
+                        let problem := "'this' names the first parameter only, the value before the dot"
+                        error(var d, pos(x), message: "E0052 {problem}")
+                    else if inTrait and typed then
+                        let problem := "in a trait 'this' has no type: it is a value of the type that has the trait"
+                        error(var d, pos(x), message: "E0052 {problem}")
+                    else if not inTrait and not typed then
+                        error(var d, pos(x), message: "E0052 'this' needs its type here")
+            first := false
+
+{ `function(A): B | C` doesn't say which of the two it means. }
+procedure checkUnion(var d: Diagnostics, n: PasthonNode)
+    var after := false
     for x in n.sons do
-        if x.kind = PasthonNodeKind.Error then
+        if isToken(x, PasthonTokenKind.Pipe) and after then
+            let problem := "a union after a function type is in parentheses: a result that is one as 'function(A): (B | C)', a function type that is a variant as '(function(A): B) | C'"
+            error(var d, pos(x), message: "E0040 {problem}")
             return
-        if x.kind = PasthonNodeKind.ForItem and x.sons.length() > 0 and not isToken(x.sons[0]) then
-            return
-    error(var d, pos(n), message: "E0805 a 'for' expression needs a value in some branch")
+        let isFunction := x.kind = PasthonNodeKind.FunctionType or x.kind = PasthonNodeKind.FunctionItem
+        let isProcedure := x.kind = PasthonNodeKind.ProcedureType or x.kind = PasthonNodeKind.ProcedureItem
+        after := isFunction or isProcedure and has(x, PasthonTokenKind.Colon)
 
 { A whole number fits in 64 bits. }
 procedure checkInt(var d: Diagnostics, n: PasthonNode)
@@ -305,7 +330,8 @@ procedure checkNode(
         Routine:
             checkMarkers(var d, n)
             checkOperator(var d, n)
-            checkContracts(var d, n)
+            if sonOf(n, PasthonNodeKind.Signature) is Some(s) then
+                checkThis(var d, s, inTrait: false)
         TopItem:
             if isUnit and n.sons.length() > 0 and not isBroken(n) then
                 if n.sons[0].kind in StatementKinds then
@@ -320,7 +346,10 @@ procedure checkNode(
                 error(var d, pos(operatorOf(n)), message: "E0043 {problem}")
         Arguments: checkArguments(var d, n)
         List: checkList(var d, n)
-        ForIf: checkForIf(var d, n)
+        TraitMember:
+            if sonOf(n, PasthonNodeKind.Signature) is Some(s) then
+                checkThis(var d, s, inTrait: true)
+        TypeExpr, UnionItem: checkUnion(var d, n)
         else: pass
     for x in n.sons do
         if isToken(x, PasthonTokenKind.INDENT) then

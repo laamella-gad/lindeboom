@@ -18,7 +18,7 @@ export function restartsLine(kind: PasthonTokenKind): Boolean
     case kind of
         Var, Let, If, While, For, Repeat, Case, Defer, Break, Continue, Pass, Return, Assert:
             return true
-        Function, Procedure, Type, Const, External, Test, Export, Unsafe, Uses, Program, Unit:
+        Function, Procedure, Type, Const, External, Export, Unsafe, Uses:
             return true
         else: return false
 
@@ -134,18 +134,59 @@ export function hasHeader(view: PasthonView, state: FileKind): Boolean
     var k := 1
     while true do
         case look(view, k) of
-            Program, Unit: return true
+            ID:
+                if lookText(view, k) in ["program", "unit"] and look(view, k + 1) = PasthonTokenKind.ID then
+                    return true
+                inc(var k)
             EOF, INDENT, Uses, Type, Const, Function, Procedure, ColonEq: return false
             else: inc(var k)
     return false
 
-{ `from`, `name` and `operator` are words that programs can use as names. `operator` before
+{ Whether the next token is `word` used as a word of the language: the name of a program,
+  unit or directive follows it. }
+function startsWith(view: PasthonView, word: String): Boolean
+    return lookText(view, 1) = word and look(view, 2) = PasthonTokenKind.ID
+
+export function isProgramHeader(view: PasthonView, state: FileKind): Boolean
+    return startsWith(view, "program")
+
+export function isUnitHeader(view: PasthonView, state: FileKind): Boolean
+    return startsWith(view, "unit")
+
+{ `test "name"` }
+export function isTest(view: PasthonView, state: FileKind): Boolean
+    let next := look(view, 2)
+    return lookText(view, 1) = "test" and (next = PasthonTokenKind.DQuote or next = PasthonTokenKind.BLOCK_START)
+
+{ `directive name` or `directive [type] name` }
+export function isDirectiveDecl(view: PasthonView, state: FileKind): Boolean
+    return startsWith(view, "directive") or lookText(view, 1) = "directive" and look(view, 2) = PasthonTokenKind.LBracket
+
+{ `resource record` }
+export function isResource(view: PasthonView, state: FileKind): Boolean
+    return lookText(view, 1) = "resource" and look(view, 2) = PasthonTokenKind.Record
+
+{ `distinct` before a type }
+export function isDistinct(view: PasthonView, state: FileKind): Boolean
+    return lookText(view, 1) = "distinct" and look(view, 2) <> PasthonTokenKind.NEWLINE
+
+{ A name alone in a pattern's parentheses, which names the value: no variable's name starts
+  with a capital, so one that does is a value, as `None`. }
+export function isBinding(view: PasthonView, state: FileKind): Boolean
+    if look(view, 1) = PasthonTokenKind.Var then
+        return true
+    let text := lookText(view, 1)
+    return look(view, 1) = PasthonTokenKind.ID and look(view, 2) = PasthonTokenKind.RParen and not text.startsWithCapital()
+
+function startsWithCapital(this: String): Boolean
+    for c in this do
+        return c >= 'A' and c <= 'Z'
+    return false
+
+{ `from` and `operator` are words that programs can use as names. `operator` before
   a routine is read so that it can be reported: it is no longer written. }
 export function isFrom(view: PasthonView, state: FileKind): Boolean
     return lookText(view, 1) = "from"
-
-export function isName(view: PasthonView, state: FileKind): Boolean
-    return lookText(view, 1) = "name"
 
 export function isOperator(view: PasthonView, state: FileKind): Boolean
     let next := look(view, 2)
@@ -154,17 +195,46 @@ export function isOperator(view: PasthonView, state: FileKind): Boolean
 
 { A directive's name, or that of its unit. }
 export function isDirective(view: PasthonView, state: FileKind): Boolean
-    return not isOperator(view, state)
+    if isOperator(view, state) or isTest(view, state) or isDirectiveDecl(view, state) then
+        return false
+    if isProgramHeader(view, state) or isUnitHeader(view, state) then
+        return false
+    let next := look(view, 2)
+    return next = PasthonTokenKind.ColonColon or next = PasthonTokenKind.Dot or not lookText(view, 1).startsWithCapital()
 
 { `Some(x)`, as a label or after `is`, names a variant and its value: it isn't a call. }
 export function isVariant(view: PasthonView, state: FileKind): Boolean
-    return look(view, 2) = PasthonTokenKind.LParen and look(view, 1) = PasthonTokenKind.ID
+    if look(view, 1) <> PasthonTokenKind.ID then
+        return false
+    if look(view, 2) = PasthonTokenKind.ColonColon or look(view, 2) = PasthonTokenKind.Dot then
+        return look(view, 3) = PasthonTokenKind.ID and look(view, 4) = PasthonTokenKind.LParen
+    return look(view, 2) = PasthonTokenKind.LParen
 
 export function isValue(view: PasthonView, state: FileKind): Boolean
     return not isVariant(view, state)
 
+{ A line with `let` outside brackets: a `let` with the directives before it. }
+export function isLetLine(view: PasthonView, state: FileKind): Boolean
+    var depth := 0
+    var k := 1
+    while true do
+        case look(view, k) of
+            Let:
+                if depth = 0 then
+                    return true
+            LParen, LBracket: inc(var depth)
+            RParen, RBracket: dec(var depth)
+            NEWLINE, INDENT, DEDENT, ColonEq, EOF:
+                if depth = 0 or look(view, k) = PasthonTokenKind.EOF then
+                    return false
+            else: pass
+        inc(var k)
+    return false
+
 { An `else` belongs to the nearest `if`. }
 export function noElse(view: PasthonView, state: FileKind): Boolean
+    if look(view, 1) = PasthonTokenKind.NEWLINE then
+        return look(view, 2) <> PasthonTokenKind.Else
     return look(view, 1) <> PasthonTokenKind.Else
 
 { `not` right after an operator takes only the next operand: `x = not y`. }

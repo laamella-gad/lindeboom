@@ -99,13 +99,14 @@ export function worded(e: SyntaxError): String
     if not e.hasToken then
         return wordedCharacter(e)
     let kinds := for k in e.expected do kindOf(k)
+    if kindOf(e.found) = PasthonTokenKind.ID and e.text in ["program", "unit"] then
+        return "E0045 unexpected '{e.text}': a file has exactly one header"
     case kindOf(e.found) of
         BAD_STRING: return "E0004 unterminated string literal"
         BAD_COMMENT: return "E0011 unclosed comment '\{'"
         BAD_NUMBER: return "E0007 malformed number literal '{e.text}'"
         INDENT: return "E0041 unexpected indentation"
         Uses: return "E0044 'uses' must come directly after the header, at most once"
-        Program, Unit: return "E0045 unexpected '{e.text}': a file has exactly one header"
         Else: return "E0040 'else' without a matching 'if'"
         Until: return "E0040 'until' without a matching 'repeat'"
         else: pass
@@ -285,7 +286,7 @@ export function withVariableNames(d: Diagnostics, tree: PasthonNode): Diagnostic
                 "E0040 expected a name".byteLength(),
                 x.message.byteLength(),
             )
-            if k >= 0 and leaves[k].token in [PasthonTokenKind.Program, PasthonTokenKind.Unit] then
+            if k >= 0 and leaves[k].token = PasthonTokenKind.ID and text(leaves[k]) in ["program", "unit"] then
                 result.items[i].message := "E0040 expected {text(leaves[k])} name{found}"
             else
                 while k >= 0 and pos(leaves[k]).line = x.pos.line and leaves[k].token <> PasthonTokenKind.Uses do
