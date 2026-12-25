@@ -39,7 +39,7 @@ function linesOf(w: Writer, name: String): List[String]
     return open(w.dir.resolve(rest: name)).value().readAll().value().toLines()
 
 function hex(s: String): Integer
-    return parseInteger(s, base: 16).value()
+    return Integer.parse(s, base: 16).value()
 
 function rangeOf(s: String): Range
     let ends := s.split("..")

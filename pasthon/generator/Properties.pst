@@ -22,7 +22,7 @@ function rangesOf(words: List[String]): List[CodeRange]
             let other := entry(UnicodeRanges, word.slice(1, word.byteLength())).value()
             result := concat(result, rangesOf(other))
         else
-            let ends := for end in word.split(separator: "-") do parseInteger(end, base: 16).value()
+            let ends := for end in word.split(separator: "-") do Integer.parse(end, base: 16).value()
             result.add(CodeRange(low: ends[0], high: ends[ends.length() - 1]))
     return result
 

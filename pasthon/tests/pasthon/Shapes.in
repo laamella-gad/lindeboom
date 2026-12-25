@@ -33,7 +33,7 @@ function compare(a, b: Shape): Order
     return if x < area(b) then Order.Less else if x > area(b) then Order.Greater else Order.Equal
 
 export function describe(shapes: List[Shape], var seen: Integer): String
-    var names := for s in shapes do if s is Circle(_) then "circle" else continue
+    var names := for s in shapes do if s is Circle(_) then "circle"
     let total := for i := 1 to 3 do for j in Sides do i * j
     seen := seen + length(names)
     let text := """
@@ -52,7 +52,7 @@ export function describe(shapes: List[Shape], var seen: Integer): String
         else: return "{seen:08}"
 
 external "libm"
-    function cbrt(x: Real): Real name "cbrt"
+    symbol("cbrt") function cbrt(x: Real): Real
 { end external }
 
 test "areas"

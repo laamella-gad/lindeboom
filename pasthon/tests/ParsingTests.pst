@@ -41,12 +41,10 @@ function parse(
 function warmWork(rules: String, inputs: List[String]): List[Integer]
     let l := load(rules)
     let cache := predictionCache()
-    var work: List[Integer] := []
-    for input in inputs do
+    return for input in inputs do
         let before := predictionWork(cache)
         assert not hasErrors(parse(l, input, cache).diagnostics)
-        work.add(predictionWork(cache) - before)
-    return work
+        predictionWork(cache) - before
 
 function kindNumber(l: Loaded, name: String): Integer
     for i := 0 to l.a.v.tokens.length() - 1 do
@@ -101,11 +99,10 @@ test "full context leaves nothing in the cache"
         "s : '(' s ')' | x ;\nx : '$' y | '@' z ;\ny : e ID ;\nz : e INT ID ;\ne : INT | ;",
     )
     let cache := predictionCache()
-    var stacks: List[Integer] := []
-    for depth in [2, 3, 20] do
+    let stacks := for depth in [2, 3, 20] do
         let input := "{"(".repeated(depth)} @ 34 abc {")".repeated(depth)}"
         assert not hasErrors(parse(l, input, cache).diagnostics)
-        stacks.add(cachedStacks(cache))
+        cachedStacks(cache)
     assert fullContextPredictions(cache) = 3
     assert stacks[1] = stacks[0] and stacks[2] = stacks[0]
 

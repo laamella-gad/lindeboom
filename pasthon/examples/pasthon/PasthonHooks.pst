@@ -63,33 +63,6 @@ export procedure toCommentEnd(var lexer: Lexer)
 export procedure toEnd(var lexer: Lexer)
     setStop(var lexer, lexer.source.length())
 
-{ An end marker, `{ end if }`, instead of a comment: first on its line but for comments, and
-  alone on it. }
-export function isMarker(lexer: Lexer): Boolean
-    if byteAt(lexer, lexer.stop) <> Byte('\{') then
-        return false
-    if lastToken(lexer) is Some(t) then
-        if not isKind(t, PasthonTokenKind.NEWLINE) then
-            return false
-    let opening := "\{ end ".toBytes()
-    for i := 0 to opening.length() - 1 do
-        if byteAt(lexer, lexer.stop + i) <> opening[i] then
-            return false
-    let start := lexer.stop + opening.length()
-    var stop := start
-    while Char(byteAt(lexer, stop)).isLetterOrDigit() do
-        inc(var stop)
-    let word := ofBytes(for i := start to stop - 1 do lexer.source[i])
-    if word in ["function", "procedure", "record", "trait"] then
-        if byteAt(lexer, stop) = Byte(' ') and Char(byteAt(lexer, stop + 1)).isLetter() then
-            inc(var stop)
-            while Char(byteAt(lexer, stop)).isLetterOrDigit() or byteAt(lexer, stop) = Byte('_') do
-                inc(var stop)
-    else if not (word in ["if", "while", "for", "case", "test", "defer", "external"]) then
-        return false
-    stop := afterSpaces(lexer, stop)
-    return byteAt(lexer, stop) = Byte('}') and isLineEnd(lexer, afterSpaces(lexer, stop + 1))
-
 { The line with the opening `"""` is matched. Its end stays part of the text, where it can
   belong to the closing one. A block that isn't closed, or with a line that starts left of
   its closing `"""`, isn't one. }
@@ -294,8 +267,9 @@ export function isNotOperand(view: PasthonView, state: FileKind): Boolean
 
 { An `else` belongs to the nearest `if`. }
 export function noElse(view: PasthonView, state: FileKind): Boolean
+    { `else:` on the next line is an arm of the `case` around it }
     if look(view, 1) = PasthonTokenKind.NEWLINE then
-        return look(view, 2) <> PasthonTokenKind.Else
+        return look(view, 2) <> PasthonTokenKind.Else or look(view, 3) = PasthonTokenKind.Colon
     return look(view, 1) <> PasthonTokenKind.Else
 
 { `not` right after an operator takes only the next operand: `x = not y`. }

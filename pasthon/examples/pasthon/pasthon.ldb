@@ -1,6 +1,6 @@
 // Turbo Pasthon's own grammar (its SPEC.md), as the compiler's hand-written parser reads
-// it. PasthonHooks.pst has what a grammar can't say: comments that nest, end markers and
-// text blocks, and words that are keywords in one place only. PasthonSyntax.pst checks the
+// it. PasthonHooks.pst has what a grammar can't say: comments that nest, text
+// blocks, and words that are keywords in one place only. PasthonSyntax.pst checks the
 // tree for the rules that aren't about its shape, such as what can be assigned to.
 grammar Pasthon;
 
@@ -29,10 +29,10 @@ modes {
 // `uses` comes once, before the rest; `PasthonSyntax` says so when it doesn't.
 // `program`, `unit`, `test` and `directive` are words of the language only at the start of
 // a declaration; elsewhere they are names.
-file        : (&hasHeader header)? (uses | topItem | marker)* EOF ;
+file        : (&hasHeader header)? (uses | topItem)* EOF ;
 // A rule of its own, which ends with a line, so that after an error in it the parser goes
 // on with the next line.
-header      : (directive NEWLINE?)* (&isProgramHeader ID | &isUnitHeader ID @startUnit) name=ID NEWLINE ;
+header      : directives (&isProgramHeader ID | &isUnitHeader ID @startUnit) name=ID NEWLINE ;
 
 uses        : 'uses' (usedUnit (',' usedUnit)* | '(' usedUnit (',' usedUnit)* ','? ')') NEWLINE ;
 usedUnit    : name=ID (&isFrom ID (plainString | ID sep ID))? ;
@@ -41,35 +41,35 @@ sep         : '::' | '.' ;
 
 topItem     : section
             | externBlock
-            | &inUnit &isDeclaration (directive NEWLINE?)* declaration
+            | &inUnit &isDeclaration directives declaration
             | &inProgram &isDeclaration directive* declaration
             | &isStatement statement
             ;
 declaration : 'export'? (&isOperator ID | 'unsafe')? signature NEWLINE
-              INDENT contract* (statement | marker)+ DEDENT           # routine
+              INDENT contract* statement+ DEDENT           # routine
             | &isTest ID plainString block                            # testBlock
             | 'export'? &isDirectiveDecl ID ('[' target (',' target)* ','? ']')? name=ID
               ('(' (parameter (',' parameter)* ','?)? ')')? NEWLINE   # directiveDecl
             ;
 target      : ID | 'type' | 'let' ;
-section     : 'type' NEWLINE INDENT (typeDecl | marker)+ DEDENT       # typeSection
+section     : 'type' NEWLINE INDENT typeDecl+ DEDENT       # typeSection
             | 'const' NEWLINE INDENT constDecl+ DEDENT                # constSection
             ;
-marker      : END_MARKER NEWLINE ;
 contract    : 'requires' expr NEWLINE ;
 
-// A name or a call, before a declaration.
+// A name or a call, before a declaration, on its line or on the lines above it.
+directives  : (directive NEWLINE?)* ;
 directive   : &isDirective ID (sep ID)? arguments? ;
 
 externBlock : 'external' library NEWLINE INDENT externItem+ DEDENT ;
 library     : plainString
             | '[' plainString ':' plainString (',' plainString ':' plainString)* ','? ']'
             ;
-externItem  : 'type' NEWLINE INDENT (externType | marker)+ DEDENT          # externTypes
-            | (directive NEWLINE?)* 'export'? signature NEWLINE      # externRoutine
+externItem  : 'type' NEWLINE INDENT externType+ DEDENT          # externTypes
+            | directives 'export'? signature NEWLINE      # externRoutine
             ;
 externType  : typeDecl | opaqueType ;
-opaqueType  : (directive NEWLINE?)* 'export'? name=ID typeParameters? NEWLINE ;
+opaqueType  : directives 'export'? name=ID typeParameters? NEWLINE ;
 
 // ----------------------------------------------------------------- declarations
 
@@ -82,8 +82,8 @@ parameter   : directive* ('...' | 'var'? 'this' (':' typeExpr)?
 typeParameters : '[' typeParameter (',' typeParameter)* ','? ']' ;
 typeParameter  : name=ID (':' typeExpr ('+' typeExpr)*)? ;
 
-constDecl   : (directive NEWLINE?)* 'export'? name=ID ('=' expr | ':' typeExpr ('=' expr)?) NEWLINE ;
-typeDecl    : (directive NEWLINE?)* 'export'? name=ID typeParameters? '=' typeBody ;
+constDecl   : directives 'export'? name=ID ('=' expr | ':' typeExpr ('=' expr)?) NEWLINE ;
+typeDecl    : directives 'export'? name=ID typeParameters? '=' typeBody ;
 typeBody    : ('const' | &isResource ID)? key=('record' | 'wrapper') NEWLINE (INDENT field+ DEDENT)?   # recordType
             | 'enum' NEWLINE INDENT field+ DEDENT 'of' NEWLINE INDENT enumCase+ DEDENT   # enumRecordType
             | 'trait' NEWLINE (INDENT traitMember+ DEDENT)?                # traitType
@@ -92,9 +92,9 @@ typeBody    : ('const' | &isResource ID)? key=('record' | 'wrapper') NEWLINE (IN
             | typeExpr NEWLINE                                             # otherType
             ;
 enumMember  : directive* name=ID ;
-enumCase    : (directive NEWLINE?)* name=ID arguments? NEWLINE ;
-field       : (directive NEWLINE?)* 'export'? name=fieldName ':' typeExpr (':=' expr)? NEWLINE ;
-traitMember : (directive NEWLINE?)* (signature | name=fieldName ':' typeExpr (':=' expr)?) NEWLINE ;
+enumCase    : directives name=ID arguments? NEWLINE ;
+field       : directives 'export'? name=fieldName ':' typeExpr (':=' expr)? NEWLINE ;
+traitMember : directives (signature | name=fieldName ':' typeExpr (':=' expr)?) NEWLINE ;
 
 // A union of types, also where a type has no name of its own.
 typeExpr    : typeAtom ('|' typeAtom)* ;
@@ -128,7 +128,7 @@ fieldName   : ID | 'and' | 'assert' | 'break' | 'case' | 'const' | 'continue' | 
 
 // ----------------------------------------------------------------- statements
 
-block       : NEWLINE INDENT (statement | marker)+ DEDENT ;
+block       : NEWLINE INDENT statement+ DEDENT ;
 // After `then`, `else` and `do`: a block, or a simple statement on the same line.
 body        : block | simpleStatement ;
 // Directives can only stand before `let`, which the predicate finds on the line first.
@@ -169,18 +169,22 @@ variant     : (ID sep)? ID '(' (&isBinding 'var'? ID | DISCARD | &isVariant vari
 value       : 'try'? caseExpr
             | lambdaHead+ caseExpr
             | blockIf
+            | blockFor
             | expr NEWLINE
             ;
+// A `for` expression whose body is a block, a `case` or an `if` with a block.
+blockFor    : 'try'? forClause+ 'do' (NEWLINE valueBlock | caseExpr | blockIf) ;
 // An `if` that ends with a block, which ends the line too.
 blockIf     : 'try'? 'if' expr 'then' blockTail ;
-blockTail   : NEWLINE valueBlock
+blockTail   : NEWLINE valueBlock ('else' ('if' expr 'then' blockTail | NEWLINE valueBlock
+                                     | expr NEWLINE))?
             | branch NEWLINE? 'else' ('if' expr 'then' blockTail | NEWLINE valueBlock)
             ;
 caseExpr    : 'case' expr 'of' NEWLINE INDENT caseExprArm+ DEDENT ;
 caseExprArm : labels ':' (blockIf | expr NEWLINE | 'return' (value | NEWLINE) | 'continue' NEWLINE
                          | 'break' NEWLINE | NEWLINE valueBlock) ;
 // Statements, and what the block gives as the last line.
-valueBlock  : INDENT (statement | marker)* (value | 'return' (value | NEWLINE)
+valueBlock  : INDENT statement* (value | 'return' (value | NEWLINE)
                                          | 'continue' NEWLINE | 'break' NEWLINE) DEDENT ;
 branch      : NEWLINE valueBlock | 'return' expr? | 'continue' | 'break' | expr ;
 
@@ -189,18 +193,12 @@ branch      : NEWLINE valueBlock | 'return' expr? | 'continue' | 'break' | expr 
 // After a branch on the same line, `else` can start the next line. `else if` is an `if`
 // in the `else` branch.
 expr        : 'try'? 'if' expr 'then' branch (NEWLINE? 'else' branch | &noElse)   # ifExpr
-            | 'try'? forClause+ 'do' forBody                          # forExpr
+            | 'try'? forClause+ 'do' expr                             # forExpr
             | lambdaHead (DISCARD ':=')? expr                         # lambda
             | operation                                               # operationExpr
             ;
 lambdaHead  : (loopName | '(' (lambdaParam (',' lambdaParam)*)? ')') '=>' ;
 lambdaParam : 'var'? loopName ;
-forBody     : 'if' expr 'then' forItem ('else' forItem | &noElse)      # forIf
-            | forClause+ 'do' forBody                                 # forNested
-            | lambdaHead expr                                         # forLambda
-            | operation                                               # forValue
-            ;
-forItem     : expr ;
 
 operation   : operation arguments                                     # call
             | operation '[' items? ']'                                # index
@@ -261,7 +259,6 @@ BLOCK_END   : '\n' ' '* '"""' ;
 
 NEWLINE     : '\n' @endLine ;
 WS          : ' '+ -> skip ;
-END_MARKER  : &isMarker '{' ~[}\n]* '}' ' '* ;
 // The rest of the file, so that it is one error.
 BAD_COMMENT : &isUnclosed '{' @toEnd ;
 COMMENT     : '{' @toCommentEnd -> channel(HIDDEN) ;

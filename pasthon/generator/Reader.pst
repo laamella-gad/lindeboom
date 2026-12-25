@@ -57,7 +57,7 @@ function unicodeEscape(var s: State, cs: List[Char], var at: Integer, pos: Sourc
             inc(var at)
     let hex := textFrom(digits)
     if digits.length() >= 1 and digits.length() <= 6 and digits.all(c => c.isHexDigit()) then
-        if parseInteger(hex, base: 16) is Ok(code) then
+        if Integer.parse(hex, base: 16) is Ok(code) then
             if code <= $10FFFF then
                 return code
     error(var s.d, pos, message: "invalid unicode escape '\\u{hex}'")

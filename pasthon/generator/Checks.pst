@@ -84,7 +84,7 @@ procedure checkOptions(var c: Checker)
                 error(var c.d, o.pos, message: "option '{o.name}' must name a unit")
         else
             let isNumber := o.value <> "" and o.value.all(x => x.isDigit())
-            if not isNumber or parseInteger(o.value).getOr(default: 0) = 0 then
+            if not isNumber or Integer.parse(o.value).getOr(default: 0) = 0 then
                 error(var c.d, o.pos, message: "option 'tabWidth' must be a positive integer")
 
 { ----------------------------------------------------------------------- references }

@@ -11,7 +11,7 @@ uses (
 { The number that 4 hex digits from `start` on stand for. }
 function hexCode(literal: List[Char], start: Integer): Integer
     let digits := (for i := start to start + 3 do "{literal[i]}").join()
-    return parseInteger(digits, base: 16).value()
+    return Integer.parse(digits, base: 16).value()
 
 { The value of a JSON string literal, with its quotes. }
 function unescaped(literal: String): String

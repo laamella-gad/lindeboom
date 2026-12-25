@@ -26,7 +26,7 @@ the grammar's own that the lexer and the parser call. The work is described in
 
 ## Building and testing
 
-It needs the Pasthon compiler, `pst`, of Turbo Pasthon v0.19, and nothing else; `PST`
+It needs the Pasthon compiler, `pst`, of Turbo Pasthon v0.20, and nothing else; `PST`
 names another one.
 
 ```sh
@@ -421,10 +421,10 @@ version's, as the recorded cases check. Where they differ:
 ## Pasthon's own grammar
 
 `examples/pasthon` has Pasthon's grammar, from its `SPEC.md`, as the largest grammar
-Lindeboom has. It describes the language as it was at Turbo Pasthon v0.12: what later
-releases changed, such as `try` before `for`, `if` and `case`, is not in it yet. It has
-indentation, end markers in comments, strings with placeholders, text blocks, comments
-that nest, and words that are keywords in one place only. Its hooks
+Lindeboom has. It describes the language of Turbo Pasthon v0.20, and accepts and rejects
+the same files of that release as the compiler. It has indentation, strings with
+placeholders, text blocks, comments that nest, and words that are keywords in one place
+only. Its hooks
 are in `PasthonHooks.pst`. `PasthonSyntax.pst` checks what isn't about the shape of
 the tree (what can be assigned to, chained comparisons, a unit's statements), and
 `PasthonMessages.pst` gives the syntax errors the compiler's codes and words.

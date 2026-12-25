@@ -421,12 +421,11 @@ function leftCycle(calls: List[List[Integer]], start: Integer): List[Integer]
 
 { Reports left recursion that isn't that of an expression rule. }
 procedure checkLeftRecursion(a: GrammarAnalysis, var d: Diagnostics)
-    var calls: List[List[Integer]] := []
-    for i := 0 to a.rules.length() - 1 do
+    let calls := for i := 0 to a.rules.length() - 1 do
         var called: List[Integer] := []
         for k in heads(a, i) do
             addLeftCalls(a, a.rules[i].alternatives[k].body, var called)
-        calls.add(called)
+        called
     for i := 0 to a.rules.length() - 1 do
         let cycle := leftCycle(calls, i)
         if cycle.length() > 0 then

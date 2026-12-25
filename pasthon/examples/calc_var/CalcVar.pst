@@ -26,7 +26,7 @@ function value(n: CalcVarNode, variables: Variables): Result[Integer, String]
                 return Ok(x)
             return Err("unknown variable {text(n)}")
         Numeral:
-            if parseInteger(text(n)) is Ok(x) then
+            if Integer.parse(text(n)) is Ok(x) then
                 return Ok(x)
             return Err("numeral {text(n)} is too large")
         Negate:

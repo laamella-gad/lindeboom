@@ -200,7 +200,7 @@ function needAt(message: String, units: Map[String, String]): Option[String]
     for name, text in units do
         if plain.find(part: "/{name}.pst:") is Some(at) then
             let place := plain.slice(at + name.byteLength() + 6, plain.byteLength())
-            if parseInteger(place.split(separator: ":")[0]) is Ok(line) then
+            if Integer.parse(place.split(separator: ":")[0]) is Ok(line) then
                 let before := text.split(separator: "\n")[line - 2].trim()
                 if before.find(part: " needs `") is Some(_) then
                     return Some(

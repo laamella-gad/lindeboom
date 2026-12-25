@@ -29,7 +29,7 @@ function indentationOf(
     )
     for o in g.options do
         if o.name = "tabWidth" then
-            settings.tabWidth := parseInteger(o.value).getOr(default: 8)
+            settings.tabWidth := Integer.parse(o.value).getOr(default: 8)
     for b in block.brackets do
         for text in [b.open, b.close] do
             if not (text in v.byLiteral) then
