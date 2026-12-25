@@ -12,9 +12,11 @@ what the grammar no longer rejects, `PasthonSyntax.pst` reports, with the compil
 each, compare it with the compiler on the release's files again, and count the time and the
 full-context predictions.
 
-What only the language can make simpler (soft keywords, directives that look like calls,
-patterns told from values by capitals, the two priorities of `not`, `else` on the next line) is
-Turbo Pasthon's issues #460 to #464.
+What only the language could make simpler (soft keywords, directives that look like calls,
+patterns told from values by capitals, the two priorities of `not`, `else` on the next line) was
+Turbo Pasthon's issues #460 to #464. All five stay as they are, decided 2026-12-25, so their
+hooks stay too. #464 gave #465 instead: in v0.21 an `if` statement's `else` may also stand on
+the line of its `then`, which the grammar has to take.
 
 - [x] **A `for` expression's `if` is the `if` expression.** `forBody` and `forItem` exist only
   because an `if` without `else` leaves the item out, which is meaning, not syntax: `ifExpr` has
