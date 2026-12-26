@@ -151,8 +151,8 @@ export function isBinding(view: PasthonView, state: FileKind): Boolean
     let text := lookText(view, 1)
     return look(view, 1) = PasthonTokenKind.ID and look(view, 2) = PasthonTokenKind.RParen and not text.startsWithCapital()
 
-function startsWithCapital(this: String): Boolean
-    for c in this do
+function startsWithCapital(self: String): Boolean
+    for c in self do
         return c >= 'A' and c <= 'Z'
     return false
 

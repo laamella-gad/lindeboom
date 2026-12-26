@@ -56,7 +56,7 @@ procedure checkIndent(var d: Diagnostics, indent: PasthonNode, width, column: In
 function isAssignable(n: PasthonNode): Boolean
     if operationOf(n) is Some(x) then
         if x.kind = PasthonNodeKind.Word then
-            return text(x.sons[0]) in ["this", "This"]
+            return text(x.sons[0]) in ["self", "Self", "this", "This"]
         return x.kind in [
             PasthonNodeKind.Name,
             PasthonNodeKind.Member,
@@ -143,9 +143,7 @@ procedure checkExternTypes(var d: Diagnostics, n: PasthonNode)
             if sonOf(x, PasthonNodeKind.TypeParameters) is Some(p) then
                 error(var d, pos(p), message: "E0903 a C record can't be generic")
             if sonOf(x, PasthonNodeKind.RecordType) is Some(r) then
-                if has(r, PasthonTokenKind.Wrapper) then
-                    error(var d, pos(r), message: "E0903 a C record can't be a wrapper")
-                else if r.sons.length() > 0 and isToken(r.sons[0], PasthonTokenKind.ID) then
+                if r.sons.length() > 0 and isToken(r.sons[0], PasthonTokenKind.ID) then
                     let problem := "a C record can't be a 'resource record', which has a destroy hook"
                     error(var d, pos(r), message: "E0903 {problem}")
                 for f in r.sons do
@@ -158,7 +156,7 @@ procedure checkExternTypes(var d: Diagnostics, n: PasthonNode)
                 let problem := "only records can be declared in an external block"
                 error(var d, pos(name(x)[0]), message: "E0903 {problem}")
 
-{ `this` is the first parameter, with a type, but in a trait without one. }
+{ `self` is the first parameter, with a type, but in a trait without one. }
 procedure checkThis(var d: Diagnostics, signature: PasthonNode, inTrait: Boolean)
     if sonOf(signature, PasthonNodeKind.Parameters) is Some(list) then
         var first := true
@@ -166,16 +164,16 @@ procedure checkThis(var d: Diagnostics, signature: PasthonNode, inTrait: Boolean
             if p.kind <> PasthonNodeKind.Parameter then
                 continue
             for x in p.sons do
-                if isToken(x, PasthonTokenKind.This2) then
+                if isToken(x, PasthonTokenKind.Self2) or isToken(x, PasthonTokenKind.This2) then
                     let typed := has(p, PasthonTokenKind.Colon)
                     if not first then
-                        let problem := "'this' names the first parameter only, the value before the dot"
+                        let problem := "'self' names the first parameter only, the value before the dot"
                         error(var d, pos(x), message: "E0052 {problem}")
                     else if inTrait and typed then
-                        let problem := "in a trait 'this' has no type: it is a value of the type that has the trait"
+                        let problem := "in a trait 'self' has no type: it is a value of the type that has the trait"
                         error(var d, pos(x), message: "E0052 {problem}")
                     else if not inTrait and not typed then
-                        error(var d, pos(x), message: "E0052 'this' needs its type here")
+                        error(var d, pos(x), message: "E0052 'self' needs its type here")
             first := false
 
 { `function(A): B | C` doesn't say which of the two it means. }

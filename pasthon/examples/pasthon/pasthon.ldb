@@ -77,14 +77,14 @@ signature   : 'function' name=ID typeParameters? '(' parameters? ')' ':' result=
             | 'procedure' name=ID typeParameters? '(' parameters? ')' (':' result=typeExpr)?
             ;
 parameters  : parameter (',' parameter)* ','? ;
-parameter   : directive* ('...' | 'var'? 'this' (':' typeExpr)?
+parameter   : directive* ('...' | 'var'? ('self' | 'this') (':' typeExpr)?
                          | ('var' | 'const')? name=ID (',' name=ID)* ':' typeExpr (':=' expr)?) ;
 typeParameters : '[' typeParameter (',' typeParameter)* ','? ']' ;
 typeParameter  : name=ID (':' typeExpr ('+' typeExpr)*)? ;
 
 constDecl   : directives 'export'? name=ID ('=' expr | ':' typeExpr ('=' expr)?) NEWLINE ;
 typeDecl    : directives 'export'? name=ID typeParameters? '=' typeBody ;
-typeBody    : ('const' | &isResource ID)? key=('record' | 'wrapper') NEWLINE (INDENT field+ DEDENT)?   # recordType
+typeBody    : ('const' | &isResource ID)? 'record' NEWLINE (INDENT field+ DEDENT)?   # recordType
             | 'enum' NEWLINE INDENT field+ DEDENT 'of' NEWLINE INDENT enumCase+ DEDENT   # enumRecordType
             | 'trait' NEWLINE (INDENT traitMember+ DEDENT)?                # traitType
             | '(' enumMember (',' enumMember)* ','? ')' NEWLINE            # enumType
@@ -101,7 +101,7 @@ typeExpr    : typeAtom ('|' typeAtom)* ;
 typeAtom    : 'ref' typeAtom                                          # refType
             | 'function' '(' typeList? ')' ':' typeAtom               # functionType
             | 'procedure' '(' typeList? ')' (':' typeAtom)?           # procedureType
-            | 'This'                                                  # thisType
+            | ('Self' | 'This')                                       # selfType
             | '(' typeExpr ')'                                        # parenType
             | ID (sep ID)? ('[' items? ']')?                          # namedType
             ;
@@ -122,8 +122,8 @@ fieldName   : ID | 'and' | 'assert' | 'break' | 'case' | 'const' | 'continue' | 
             | 'deref' | 'div' | 'do' | 'downto' | 'else' | 'enum' | 'export' | 'external'
             | 'false' | 'for' | 'function' | 'if' | 'in' | 'is' | 'let' | 'mod' | 'not' | 'of'
             | 'or' | 'pass' | 'procedure' | 'record' | 'ref' | 'repeat' | 'requires'
-            | 'return' | 'shl' | 'shr' | 'then' | 'this' | 'This' | 'to' | 'trait' | 'true'
-            | 'try' | 'type' | 'unsafe' | 'until' | 'uses' | 'var' | 'while' | 'wrapper' | 'xor'
+            | 'return' | 'self' | 'Self' | 'shl' | 'shr' | 'then' | 'this' | 'This' | 'to'
+            | 'trait' | 'true' | 'try' | 'type' | 'unsafe' | 'until' | 'uses' | 'var' | 'while' | 'xor'
             ;
 
 // ----------------------------------------------------------------- statements
@@ -133,7 +133,7 @@ block       : NEWLINE INDENT statement+ DEDENT ;
 body        : block | simpleStatement ;
 // Directives can only stand before `let`, which the predicate finds on the line first.
 statement   : (key='var' | &isLetLine directive* key='let') name=ID (':' typeExpr)? ':=' value   # varDecl
-            | 'if' expr 'then' body ('else' 'if' expr 'then' body)* ('else' body)?   # if
+            | 'if' expr 'then' ifTail                                 # if
             | 'while' expr 'do' body                                  # while
             | 'repeat' block 'until' expr NEWLINE                     # repeat
             | 'try'? forClause 'do' body                              # for
@@ -142,6 +142,19 @@ statement   : (key='var' | &isLetLine directive* key='let') name=ID (':' typeExp
             | 'assert' expr (',' expr)? NEWLINE                       # assert
             | 'pass' NEWLINE                                          # passStatement
             | simpleStatement                                         # simpleStatementItem
+            ;
+// What follows `then`: a body, or a simple statement on its line and `else` after it on the
+// same line.
+ifTail      : body ('else' elseTail)?
+            | lineStatement 'else' elseTail
+            ;
+elseTail    : 'if' expr 'then' ifTail | body ;
+// A simple statement that `else` ends, not its line.
+lineStatement
+            : key=('break' | 'continue')                              # lineSimple
+            | 'return' expr?                                          # lineReturn
+            | DISCARD ':=' expr                                       # lineDiscard
+            | place (':=' expr)?                                      # lineExpression
             ;
 simpleStatement
             : key=('break' | 'continue') NEWLINE                      # simple
@@ -218,7 +231,7 @@ operation   : operation arguments                                     # call
             | REAL                                                    # real
             | CHAR                                                    # char
             | string                                                  # stringValue
-            | key=('true' | 'false' | 'this' | 'This')                # word
+            | key=('true' | 'false' | 'self' | 'Self' | 'this' | 'This')   # word
             | name=ID                                                 # name
             | '(' expr ')'                                            # paren
             | 'deref' '(' expr ')'                                    # deref
@@ -244,7 +257,7 @@ plainString : '"' (TEXT | ESCAPE)* '"'
 ID          : [a-zA-Z] [a-zA-Z0-9_]* ;
 DISCARD     : '_' [a-zA-Z0-9_]* ;
 INT         : DIGITS | '$' HEX ('_'? HEX)* | '%' [01] ('_'? [01])* ;
-REAL        : DIGITS '.' DIGITS ([eE] [+\-]? DIGITS)? ;
+REAL        : DIGITS ('.' DIGITS ([eE] [+\-]? DIGITS)? | [eE] [+\-]? DIGITS) ;
 // Longer than the number it starts with, and in no rule of the parser.
 BAD_NUMBER  : (INT | REAL) [a-zA-Z0-9_]+ ;
 CHAR        : '\'' (~['\\\n] | ESCAPE) '\'' ;
