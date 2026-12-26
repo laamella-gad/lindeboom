@@ -82,7 +82,7 @@ function run(
     if isTokenSet(e) then
         return matchAny(var p, var n, tokensOf(a, e), label)
     case e.body of
-        Sequence(items):
+        Concatenation(items):
             for x in items do
                 try run(a, var p, var n, x, label)
         Choice(items):

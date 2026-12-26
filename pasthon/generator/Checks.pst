@@ -96,7 +96,7 @@ function canNegate(e: Expr, inLexer: Boolean): Boolean
         Literal(text): return not inLexer or text.charCount() = 1
         TokenRef(_): return not inLexer
         Choice(items): return items.all(x => canNegate(x, inLexer))
-        Sequence(items): return items.length() = 1 and canNegate(items[0], inLexer)
+        Concatenation(items): return items.length() = 1 and canNegate(items[0], inLexer)
         else: return false
 
 procedure checkParserExpr(var c: Checker, e: Expr)
@@ -263,7 +263,7 @@ procedure checkLexerRecursion(var c: Checker)
 
 function matchesEmpty(e: Expr, inLexer: Boolean, emptyRules: Set[String]): Boolean
     case e.body of
-        Sequence(items): return items.all(x => matchesEmpty(x, inLexer, emptyRules))
+        Concatenation(items): return items.all(x => matchesEmpty(x, inLexer, emptyRules))
         Choice(items): return items.any(x => matchesEmpty(x, inLexer, emptyRules))
         Optional(_): return true
         Loop(x): return not x.once or matchesEmpty(x.inner, inLexer, emptyRules)
@@ -307,7 +307,7 @@ function isEnd(e: Expr): Boolean
 { Whether `e` can match no character, only the end of the input or nothing. }
 function takesNothing(e: Expr, rules: Set[String]): Boolean
     case e.body of
-        Sequence(items): return items.all(x => takesNothing(x, rules))
+        Concatenation(items): return items.all(x => takesNothing(x, rules))
         Choice(items): return items.all(x => takesNothing(x, rules))
         Optional(x): return takesNothing(x.inner, rules)
         Loop(x): return takesNothing(x.inner, rules)
@@ -337,7 +337,7 @@ procedure checkEndOfInput(var c: Checker)
         for a in r.alternatives do
             for e in allExprs(a.body) do
                 case e.body of
-                    Sequence(items):
+                    Concatenation(items):
                         for i := 0 to items.length() - 2 do
                             let rest := for k := i + 1 to items.length() - 1 do items[k]
                             if isEnd(items[i]) and rest.any(x => not matchesEmpty(x, true, emptyRules)) then

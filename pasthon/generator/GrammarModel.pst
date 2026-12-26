@@ -6,7 +6,7 @@ uses LindeboomDiagnostics from "../runtime", Strings
 
 type
     { Elements in order; without any it matches the empty input. }
-    export Sequence = distinct List[Expr]
+    export Concatenation = distinct List[Expr]
 
     { A choice between alternatives. }
     export Choice = distinct List[Expr]
@@ -53,8 +53,8 @@ type
     export Action = distinct String
 
     export ExprBody = (
-        Sequence | Choice | Optional | Loop | Negation | RuleRef | TokenRef | Literal | CharSet | Wildcard | Predicate
-        | Action
+        Concatenation | Choice | Optional | Loop | Negation | RuleRef | TokenRef | Literal | CharSet | Wildcard
+        | Predicate | Action
     )
 
     export Expr = record
@@ -75,7 +75,7 @@ type
 
     export Alternative = record
         export pos: SourcePos
-        { A `Sequence`. }
+        { A `Concatenation`. }
         export body: Expr
         { `# name`, or "". }
         export label: String
@@ -174,7 +174,7 @@ procedure collectExprs(e: Expr, var result: List[Expr])
 { The expressions directly in `e`. }
 export function parts(e: Expr): List[Expr]
     return case e.body of
-        Sequence(items): items
+        Concatenation(items): items
         Choice(items): items
         Optional(x): [x.inner]
         Loop(x): [x.inner]

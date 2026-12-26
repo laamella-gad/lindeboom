@@ -132,7 +132,7 @@ function isSingleToken(e: Expr): Boolean
     return case e.body of
         Literal(_): true
         TokenRef(_): true
-        Sequence(items): items.length() = 1 and items[0].label = "" and isSingleToken(items[0])
+        Concatenation(items): items.length() = 1 and items[0].label = "" and isSingleToken(items[0])
         else: false
 
 { Whether `e` matches one token out of a set: `.`, `~x` or `(A | B)`. }
@@ -166,7 +166,7 @@ export function tokensOf(a: GrammarAnalysis, e: Expr): KindSet
 function findEmpty(var a: GrammarAnalysis, e: Expr): Boolean
     let inner := for x in parts(e) do findEmpty(var a, x)
     let result := case e.body of
-        Sequence(_): inner.all(x => x)
+        Concatenation(_): inner.all(x => x)
         Choice(_): inner.any(x => x)
         Optional(_): true
         Predicate(_): true
@@ -184,7 +184,7 @@ function findFirst(var a: GrammarAnalysis, e: Expr): KindSet
         result := tokensOf(a, e)
     else
         case e.body of
-            Sequence(items):
+            Concatenation(items):
                 var isOpen := true
                 for x in items do
                     let first := findFirst(var a, x)
@@ -240,7 +240,7 @@ procedure findFollow(a: GrammarAnalysis, e: Expr, follow: KindSet, var f: Follow
     if isTokenSet(e) then
         return
     case e.body of
-        Sequence(items):
+        Concatenation(items):
             for i := items.length() - 1 downto 0 do
                 let x := items[i]
                 findFollow(a, x, follow, var f)
@@ -385,7 +385,7 @@ procedure classify(var a: GrammarAnalysis, var d: Diagnostics)
 { Adds the rules that `e` can call before it matches a token. }
 procedure addLeftCalls(a: GrammarAnalysis, e: Expr, var calls: List[Integer])
     case e.body of
-        Sequence(items):
+        Concatenation(items):
             for x in items do
                 addLeftCalls(a, x, var calls)
                 if not a.canBeEmpty[x.id] then
@@ -514,7 +514,7 @@ procedure addExpr(var a: GrammarAnalysis, e: Expr, from, target: Integer, rule: 
         addEdge(var a, from, AtnEdge(kind: AtnEdgeKind.Tokens, target: target, tokens: tokensOf(a, e)))
         return
     case e.body of
-        Sequence(items):
+        Concatenation(items):
             addSequence(var a, items, from, target, rule: rule)
         Choice(items):
             let decision := addChoice(var a, items, from, target, rule: rule)
@@ -666,7 +666,7 @@ function countLabels(e: Expr, outer: String): LabelCounts
     var counts: LabelCounts := [:]
     if isTokenSet(e) or parts(e).length() = 0 then
         let isSon := case e.body of
-            Sequence(_): false
+            Concatenation(_): false
             else: not isHook(e)
         if label <> "" and isSon then
             counts[label] := LabelCount(least: 1, most: 1)
@@ -804,7 +804,7 @@ function endsWithLine(a: GrammarAnalysis, e: Expr, lineEnds: KindSet, rules: Lis
     if isTokenSet(e) then
         return isSubset(tokensOf(a, e), lineEnds)
     case e.body of
-        Sequence(items):
+        Concatenation(items):
             for i := items.length() - 1 downto 0 do
                 let x := items[i]
                 if not (x.body is Predicate(_)) and not (x.body is Action(_)) then

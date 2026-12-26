@@ -130,7 +130,7 @@ function addAlternatives(var b: Builder, bodies: List[Expr], state: Integer): In
 { Adds `e` from `state`. The result is the state where it ends. }
 function addExpr(var b: Builder, e: Expr, state: Integer): Integer
     case e.body of
-        Sequence(items):
+        Concatenation(items):
             for x in items do
                 state := addExpr(var b, x, state)
             return state

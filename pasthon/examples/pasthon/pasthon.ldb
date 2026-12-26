@@ -77,7 +77,7 @@ signature   : 'function' name=ID typeParameters? '(' parameters? ')' ':' result=
             | 'procedure' name=ID typeParameters? '(' parameters? ')' (':' result=typeExpr)?
             ;
 parameters  : parameter (',' parameter)* ','? ;
-parameter   : directive* ('...' | 'var'? ('self' | 'this') (':' typeExpr)?
+parameter   : directive* ('...' | 'var'? 'self' (':' typeExpr)?
                          | ('var' | 'const')? name=ID (',' name=ID)* ':' typeExpr (':=' expr)?) ;
 typeParameters : '[' typeParameter (',' typeParameter)* ','? ']' ;
 typeParameter  : name=ID (':' typeExpr ('+' typeExpr)*)? ;
@@ -101,7 +101,7 @@ typeExpr    : typeAtom ('|' typeAtom)* ;
 typeAtom    : 'ref' typeAtom                                          # refType
             | 'function' '(' typeList? ')' ':' typeAtom               # functionType
             | 'procedure' '(' typeList? ')' (':' typeAtom)?           # procedureType
-            | ('Self' | 'This')                                       # selfType
+            | 'Self'                                                  # selfType
             | '(' typeExpr ')'                                        # parenType
             | ID (sep ID)? ('[' items? ']')?                          # namedType
             ;
@@ -122,7 +122,7 @@ fieldName   : ID | 'and' | 'assert' | 'break' | 'case' | 'const' | 'continue' | 
             | 'deref' | 'div' | 'do' | 'downto' | 'else' | 'enum' | 'export' | 'external'
             | 'false' | 'for' | 'function' | 'if' | 'in' | 'is' | 'let' | 'mod' | 'not' | 'of'
             | 'or' | 'pass' | 'procedure' | 'record' | 'ref' | 'repeat' | 'requires'
-            | 'return' | 'self' | 'Self' | 'shl' | 'shr' | 'then' | 'this' | 'This' | 'to'
+            | 'return' | 'self' | 'Self' | 'shl' | 'shr' | 'then' | 'to'
             | 'trait' | 'true' | 'try' | 'type' | 'unsafe' | 'until' | 'uses' | 'var' | 'while' | 'xor'
             ;
 
@@ -165,7 +165,10 @@ simpleStatement
 // A call, `try` with what it tries, or what is assigned to: never an `if`, `for` or lambda,
 // so that a line that starts with `if` is an `if` statement.
 place       : operation ;
-forClause   : 'for' (name=ID ':=' expr key=('to' | 'downto') expr
+forClause   : 'for' forHead ;
+// A `for` expression's further loops follow a comma; `for` there is the former way.
+forClauses  : forClause ((',' | 'for') forHead)* ;
+forHead     : (name=ID ':=' expr key=('to' | 'downto') expr
                     | loopName (',' loopName)* 'in' expr) ;
 loopName    : ID | DISCARD ;
 caseArm     : labels ':' (block | statement) ;
@@ -186,7 +189,7 @@ value       : 'try'? caseExpr
             | expr NEWLINE
             ;
 // A `for` expression whose body is a block, a `case` or an `if` with a block.
-blockFor    : 'try'? forClause+ 'do' (NEWLINE valueBlock | caseExpr | blockIf) ;
+blockFor    : 'try'? forClauses 'do' (NEWLINE valueBlock | caseExpr | blockIf) ;
 // An `if` that ends with a block, which ends the line too.
 blockIf     : 'try'? 'if' expr 'then' blockTail ;
 blockTail   : NEWLINE valueBlock ('else' ('if' expr 'then' blockTail | NEWLINE valueBlock
@@ -206,7 +209,7 @@ branch      : NEWLINE valueBlock | 'return' expr? | 'continue' | 'break' | expr 
 // After a branch on the same line, `else` can start the next line. `else if` is an `if`
 // in the `else` branch.
 expr        : 'try'? 'if' expr 'then' branch (NEWLINE? 'else' branch | &noElse)   # ifExpr
-            | 'try'? forClause+ 'do' expr                             # forExpr
+            | 'try'? forClauses 'do' expr                             # forExpr
             | lambdaHead (DISCARD ':=')? expr                         # lambda
             | operation                                               # operationExpr
             ;
@@ -231,7 +234,7 @@ operation   : operation arguments                                     # call
             | REAL                                                    # real
             | CHAR                                                    # char
             | string                                                  # stringValue
-            | key=('true' | 'false' | 'self' | 'Self' | 'this' | 'This')   # word
+            | key=('true' | 'false' | 'self' | 'Self')                # word
             | name=ID                                                 # name
             | '(' expr ')'                                            # paren
             | 'deref' '(' expr ')'                                    # deref

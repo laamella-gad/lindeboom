@@ -358,7 +358,7 @@ function readElement(var s: State, n: LdbNode): Expr
 
 function readSequence(var s: State, n: LdbNode, pos: SourcePos): Expr
     let items := for x in n.sons do if x.kind in ElementKinds then readElement(var s, x)
-    return expr(var s, pos, Sequence(items))
+    return expr(var s, pos, Concatenation(items))
 
 { ----------------------------------------------------------------------- rules }
 

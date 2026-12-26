@@ -56,7 +56,7 @@ procedure checkIndent(var d: Diagnostics, indent: PasthonNode, width, column: In
 function isAssignable(n: PasthonNode): Boolean
     if operationOf(n) is Some(x) then
         if x.kind = PasthonNodeKind.Word then
-            return text(x.sons[0]) in ["self", "Self", "this", "This"]
+            return text(x.sons[0]) in ["self", "Self"]
         return x.kind in [
             PasthonNodeKind.Name,
             PasthonNodeKind.Member,
@@ -164,7 +164,7 @@ procedure checkThis(var d: Diagnostics, signature: PasthonNode, inTrait: Boolean
             if p.kind <> PasthonNodeKind.Parameter then
                 continue
             for x in p.sons do
-                if isToken(x, PasthonTokenKind.Self2) or isToken(x, PasthonTokenKind.This2) then
+                if isToken(x, PasthonTokenKind.Self2) then
                     let typed := has(p, PasthonTokenKind.Colon)
                     if not first then
                         let problem := "'self' names the first parameter only, the value before the dot"
@@ -306,6 +306,7 @@ export function parseSource(
     let tree := result.tree
     checkHeader(var result.diagnostics, tree)
     checkUses(var result.diagnostics, tree)
+    checkFormerSelf(var result.diagnostics, tree)
     checkNode(var result.diagnostics, tree, isUnit: isUnit(state), widths: widths, column: 0)
     let marked := withBrackets(withBadTokens(reworded(result.diagnostics, worded), tree), tree)
     let worded := oneErrorPerLine(withVariableNames(marked, tree))
@@ -374,6 +375,47 @@ function indentation(line: String): Integer
             break
         inc(var width)
     return width
+
+{ Whether a routine in `n` calls its first parameter `this`, as `self` was called up to v0.20. }
+function hasFormerSelf(n: PasthonNode): Boolean
+    if n.kind = PasthonNodeKind.Parameters then
+        for p in n.sons do
+            if p.kind = PasthonNodeKind.Parameter then
+                return p.sons.any(x => isToken(x, PasthonTokenKind.ID) and text(x) = "this")
+        return false
+    return n.sons.any(x => hasFormerSelf(x))
+
+{ The names in `n` that were `this` and `This`, but those of members, fields and arguments. }
+procedure addFormerWords(n: PasthonNode, ownType: Boolean, var words: List[PasthonNode])
+    var afterDot := false
+    for i, x in n.sons.indexed() do
+        let beforeColon := i + 1 < n.sons.length() and isToken(n.sons[i + 1], PasthonTokenKind.Colon)
+        if x.kind = PasthonNodeKind.FieldName and (afterDot or beforeColon) then
+            pass
+        else if isToken(x, PasthonTokenKind.ID) then
+            let word := text(x)
+            if word = "this" or word = "This" and not ownType then
+                words.add(x)
+        else if x.sons.length() > 0 then
+            addFormerWords(x, ownType, var words)
+        afterDot := isToken(x, PasthonTokenKind.Dot)
+
+{ E0055, once for the file: a routine whose first parameter is called `this`. }
+procedure checkFormerSelf(var d: Diagnostics, tree: PasthonNode)
+    if not hasFormerSelf(tree) then
+        return
+    let ownType := hasTypeThis(tree)
+    var words: List[PasthonNode] := []
+    addFormerWords(tree, ownType, var words)
+    if words.length() > 0 then
+        let problem := "the parameter before the dot is called 'self', and its type in a trait 'Self', as in Pascal; 'this' and 'This' were the words up to v0.20, and this file has them {words.length()} time{if words.length() = 1 then "" else "s"}"
+        error(var d, pos(words[0]), message: "E0055 {problem}")
+
+{ Whether `n` declares a type called `This`. }
+function hasTypeThis(n: PasthonNode): Boolean
+    if n.kind = PasthonNodeKind.TypeDecl then
+        return name(n).length() > 0 and text(name(n)[0]) = "This"
+    return n.sons.any(x => hasTypeThis(x))
 
 { A `uses` after another one, or after a declaration or statement. }
 procedure checkUses(var d: Diagnostics, tree: PasthonNode)

@@ -430,7 +430,7 @@ procedure writeExpr(var w: Writer, e: Expr, outerLabel: Integer, depth: Integer)
         put(var w, depth, "try matchAny(var p, var n, {kinds}{labelArgument(w, label)})")
         return
     case e.body of
-        Sequence(items):
+        Concatenation(items):
             for x in items do
                 writeExpr(var w, x, label, depth: depth)
         Choice(items):
