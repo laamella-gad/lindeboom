@@ -65,12 +65,14 @@ function isAssignable(n: PasthonNode): Boolean
         ]
     return false
 
-{ Whether `n` is a call, or `try` with a call. }
+{ Whether `n` is a call, or `try` or `calm` with an operand. }
 function isCall(n: PasthonNode): Boolean
     if operationOf(n) is Some(x) then
-        { `try x` is a statement too, for an `Err` alone }
+        { `try x` is a statement too, for an `Err` alone; `calm x` gives a `Result`, which the type checker reports }
         if x.kind = PasthonNodeKind.Prefix and x.sons.length() > 1 then
-            return isToken(x.sons[0], PasthonTokenKind.Try)
+            return isToken(x.sons[0], PasthonTokenKind.Try) or isToken(x.sons[0], PasthonTokenKind.Calm)
+        if x.kind = PasthonNodeKind.Catch then
+            return true
         return x.kind = PasthonNodeKind.Call
     return false
 
@@ -201,6 +203,14 @@ procedure checkForItem(var d: Diagnostics, n: PasthonNode)
             else if first.kind = PasthonNodeKind.IfExpr then
                 checkForItem(var d, first)
 
+{ The parts of a `for` expression have a comma between them; a second `for` was the form until v0.21. }
+procedure checkForParts(var d: Diagnostics, n: PasthonNode)
+    for x in n.sons do
+        if isToken(x, PasthonTokenKind.For) then
+            let problem := "the parts of a 'for' expression have a comma between them: 'for x in xs, y in ys do e'; a second 'for' is for a list in the list, after 'do'"
+            error(var d, pos(x), message: "E0056 {problem}")
+            return
+
 { A whole number fits in 64 bits. }
 procedure checkInt(var d: Diagnostics, n: PasthonNode)
     let shown := text(n)
@@ -284,6 +294,10 @@ procedure checkNode(
                 checkThis(var d, s, inTrait: true)
         TypeExpr, UnionItem: checkUnion(var d, n)
         ForExpr: checkForItem(var d, n.sons[n.sons.length() - 1])
+        ForClauses: checkForParts(var d, n)
+        Catch:
+            let problem := "there is no 'catch': 'calm f()' gives a 'Result', in which a panic is an 'Err'"
+            error(var d, pos(n), message: "E0040 {problem}")
         else: pass
     for x in n.sons do
         if isToken(x, PasthonTokenKind.INDENT) then

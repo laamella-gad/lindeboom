@@ -123,6 +123,10 @@ function startsWith(view: PasthonView, word: String): Boolean
 export function isProgramHeader(view: PasthonView, state: FileKind): Boolean
     return startsWith(view, "program")
 
+{ `catch f()`, written for `calm f()`. }
+export function isCatch(view: PasthonView, state: FileKind): Boolean
+    return startsWith(view, "catch")
+
 export function isUnitHeader(view: PasthonView, state: FileKind): Boolean
     return startsWith(view, "unit")
 
