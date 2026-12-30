@@ -68,8 +68,8 @@ procedure listLines(
         return
     line(var lines, depth, text: head)
     var current := ""
-    for i := 0 to items.length() - 1 do
-        let item := if i < items.length() - 1 then "{items[i]}," else items[i]
+    for i, entry in items.indexed() do
+        let item := if i < items.length() - 1 then "{entry}," else entry
         if current <> "" and 4 * (depth + 1) + current.charCount() + 1 + item.charCount() > LineWidth then
             line(var lines, depth + 1, text: current)
             current := ""
@@ -167,10 +167,10 @@ export function hookHeadings(g: Grammar): List[Pair[Hook, String]]
 
 { The comment at the call of `hook`, for who gets a compiler's error there. }
 function hookComment(g: Grammar, hook: Hook, grammarFile: String): String
-    for x in hookHeadings(g) do
-        if x.first.name = hook.name and x.first.pos = hook.pos then
+    for own, heading in hookHeadings(g) do
+        if own.name = hook.name and own.pos = hook.pos then
             let place := "{grammarFile}:{hook.pos.line}:{hook.pos.column}"
-            return "\{ {place} needs `{x.second}` in `{hooksUnit(g)}`. }"
+            return "\{ {place} needs `{heading}` in `{hooksUnit(g)}`. }"
     return ""
 
 { ----------------------------------------------------------------------- the lexer }
@@ -199,8 +199,7 @@ procedure addHookedLexer(
     let changed := if hasState then "var lexer, var state" else "var lexer"
     if hooks.actions.length() > 0 then
         line(var lines, 2, text: "case hook of")
-        for i := 0 to hooks.actions.length() - 1 do
-            let hook := hooks.actions[i]
+        for i, hook in hooks.actions.indexed() do
             line(var lines, 3, text: "{i}:")
             line(var lines, 4, text: hookComment(g, hook, grammarFile))
             line(var lines, 4, text: "{unitName}::{hook.name}({changed})")
@@ -227,8 +226,7 @@ procedure addPredicates(
     given: String,
 )
     line(var lines, 1, text: "case predicate of")
-    for i := 0 to hooks.predicates.length() - 1 do
-        let hook := hooks.predicates[i]
+    for i, hook in hooks.predicates.indexed() do
         line(var lines, 2, text: if i < hooks.predicates.length() - 1 then "{i}:" else "else:")
         line(var lines, 3, text: hookComment(g, hook, grammarFile))
         line(var lines, 3, text: "return {hooksUnit(g)}::{hook.name}({given})")
@@ -482,9 +480,9 @@ procedure writeOperators(var w: Writer, i: Integer)
     let decision := w.a.loopDecision[i]
     let failing := failingArgument(w, decision)
     put(var w, 2, "case try predict(var p, {decision}, precedence: level{failing}) of")
-    for k := 0 to alternatives.length() - 1 do
+    for k, alternative in alternatives.indexed() do
         if isOperator(w.a, i, k) then
-            let items := elements(alternatives[k])
+            let items := elements(alternative)
             let kind := "{w.prefix}NodeKind.{w.a.kindMembers[w.a.alternativeKinds[i][k]]}"
             let label := labelArgument(w, labelOf(w, items[0], 0), name: "label: ")
             put(var w, 3, "{k}:")

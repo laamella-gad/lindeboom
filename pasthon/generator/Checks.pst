@@ -33,8 +33,7 @@ function isTokenName(c: Checker, name: String): Boolean
 { ----------------------------------------------------------------------- declarations }
 
 procedure checkDeclarations(var c: Checker)
-    for i := 0 to c.g.tokens.length() - 1 do
-        let t := c.g.tokens[i]
+    for i, t in c.g.tokens.indexed() do
         if not isLexerName(t.value) then
             let message := "token name '{t.value}' must start with an uppercase letter"
             error(var c.d, t.pos, message: message)
@@ -44,8 +43,7 @@ procedure checkDeclarations(var c: Checker)
             error(var c.d, t.pos, message: "duplicate token '{t.value}'")
         else
             c.declared[t.value] := i
-    for i := 0 to c.g.rules.length() - 1 do
-        let r := c.g.rules[i]
+    for i, r in c.g.rules.indexed() do
         if r.isFragment and not r.isLexer then
             let message := "fragment rule '{r.name}' must be a lexer rule (uppercase name)"
             error(var c.d, r.pos, message: message)
@@ -176,14 +174,14 @@ procedure checkHooks(var c: Checker, r: Rule, a: Alternative)
 procedure checkHookNames(var c: Checker)
     for inLexer in [true, false] do
         let hooks := hooksOf(c.g, inLexer: inLexer)
-        for hook in concat(hooks.predicates, hooks.actions) do
-            if isLexerName(hook.name) or hook.name.find(part: "_") is Some(_) then
+        for name, pos in concat(hooks.predicates, hooks.actions) do
+            if isLexerName(name) or name.contains("_") then
                 let need := "must be written as a routine's, as in 'isTypeName'"
-                error(var c.d, hook.pos, message: "the name of hook '{hook.name}' {need}")
-        for hook in hooks.actions do
-            if numberOf(hooks.predicates, hook.name) >= 0 then
-                let message := "hook '{hook.name}' is used as a predicate and as an action"
-                error(var c.d, hook.pos, message: message)
+                error(var c.d, pos, message: "the name of hook '{name}' {need}")
+        for name, pos in hooks.actions do
+            if numberOf(hooks.predicates, name) >= 0 then
+                let message := "hook '{name}' is used as a predicate and as an action"
+                error(var c.d, pos, message: message)
 
 { The alternatives of a rule have labels or none has. Those with the same one share a node
   kind, as rules can. }
@@ -254,8 +252,7 @@ procedure visitLexerRule(var c: Checker, i: Integer, var visits: List[Visit])
 { Lexer rules are parts of one automaton, so they can't recurse. }
 procedure checkLexerRecursion(var c: Checker)
     var visits := for _ in c.g.rules do Visit.New
-    for i := 0 to c.g.rules.length() - 1 do
-        let r := c.g.rules[i]
+    for i, r in c.g.rules.indexed() do
         if r.isLexer and visits[i] = Visit.New and c.rules.getOr(r.name, default: -1) = i then
             visitLexerRule(var c, i, var visits)
 
@@ -390,9 +387,9 @@ procedure checkUnused(var c: Checker)
     for t in c.g.tokens do
         if t.value in c.declared and not (t.value in used) then
             warning(var c.d, t.pos, message: "token '{t.value}' is declared but never used")
-    for i := 0 to c.g.rules.length() - 1 do
-        if not c.g.rules[i].isLexer then
-            let start := c.g.rules[i].name
+    for i, rule in c.g.rules.indexed() do
+        if not rule.isLexer then
+            let start := rule.name
             let reached := reachable(c, i)
             for r in c.g.rules do
                 if not r.isLexer and not r.isFragment and not (r.name in reached) then
@@ -412,13 +409,13 @@ procedure checkAddedToken(var c: Checker, key: String, s: Setting)
 
 procedure checkIndentation(var c: Checker)
     if c.g.indentation is Some(block) then
-        for s in [
+        for name, setting in [
             Pair(first: "newline", second: block.newline),
             Pair(first: "indent", second: block.indent),
             Pair(first: "dedent", second: block.dedent),
         ] do
-            if s.second.value = "" then
-                let message := "'indentation' block needs a '{s.first}' setting"
+            if setting.value = "" then
+                let message := "'indentation' block needs a '{name}' setting"
                 error(var c.d, block.pos, message: message)
         let newline := block.newline.value
         if newline <> "" and (not isLexerRule(c, newline) or isFragmentRule(c, newline)) then
@@ -525,9 +522,8 @@ procedure checkModes(var c: Checker)
                 warning(var c.d, m.pos, message: "mode '{m.name}' is never entered")
     let v := vocabulary(c.g)
     let contents := modeContents(c.g, v)
-    for i := 0 to contents.length() - 1 do
-        if predicateCount(c.g, v, contents[i]) > MaxPredicates then
-            let name := modeNames(c.g)[i]
+    for content, name in zip(contents, b: modeNames(c.g)) do
+        if predicateCount(c.g, v, content) > MaxPredicates then
             let message := "mode '{name}' has more than {MaxPredicates} predicates in lexer rules"
             error(var c.d, c.g.pos, message: message)
 

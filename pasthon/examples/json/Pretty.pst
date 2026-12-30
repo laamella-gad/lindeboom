@@ -69,10 +69,10 @@ procedure addItems(
     indent: Integer,
 )
     parts.add(open)
-    for i := 0 to items.length() - 1 do
+    for i, item in items.indexed() do
         parts.add(if i > 0 then ",\n" else "\n")
         parts.add("  ".repeated(indent + 1))
-        addPretty(var parts, items[i], indent + 1)
+        addPretty(var parts, item, indent + 1)
     if items.length() > 0 then
         parts.add("\n{"  ".repeated(indent)}")
     parts.add(close)

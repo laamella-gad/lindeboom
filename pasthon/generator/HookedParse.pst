@@ -30,11 +30,11 @@ export function hookProblems(g: Grammar, grammarPath: Path, severity: String): L
     if unitPath.readBytes() is Ok(source) then
         text := ofBytes(source)
     var problems: List[String] := []
-    for x in hookHeadings(g) do
-        let start := "export {x.second.slice(0, x.second.find(part: "(").getOr(default: 0))}"
+    for hook, heading in hookHeadings(g) do
+        let start := "export {heading.slice(0, heading.find(part: "(").getOr(default: 0))}"
         if text.find(part: "{start}(") is None then
-            let place := "{grammarPath.toString()}:{x.first.pos.line}:{x.first.pos.column}"
-            problems.add("{place}: {severity}: {unitPath.toString()} needs `export {x.second}`")
+            let place := "{grammarPath.toString()}:{hook.pos.line}:{hook.pos.column}"
+            problems.add("{place}: {severity}: {unitPath.toString()} needs `export {heading}`")
     return problems
 
 { Whether `c` can be in a name. }
@@ -132,8 +132,8 @@ export function relocated(text: String, dir: Path, elsewhere: List[String]): Str
 function driver(a: GrammarAnalysis, runtimeDir: String): String
     let prefix := unitPrefix(a.g)
     let arms := (
-        for i := 0 to a.rules.length() - 1
-        do "        \"{a.rules[i].name}\": return show(parse{a.ruleNames[i]}(source, fileName: input))"
+        for rule, name in zip(a.rules, b: a.ruleNames)
+        do "        \"{rule.name}\": return show(parse{name}(source, fileName: input))"
     )
     let runtime := for name in RuntimeUnits do "Lindeboom{name} from {stringLiteral(runtimeDir)}"
     return """

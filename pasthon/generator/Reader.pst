@@ -314,9 +314,9 @@ function readPrimary(var s: State, n: LdbNode): Expr
             return expr(var s, p, Negation(inner))
         else:
             var items: List[Expr] := []
-            for i := 0 to n.sons.length() - 1 do
-                if n.sons[i].kind = LdbNodeKind.SubAlt then
-                    items.add(readSequence(var s, n.sons[i], pos: posFrom(n, i)))
+            for i, son in n.sons.indexed() do
+                if son.kind = LdbNodeKind.SubAlt then
+                    items.add(readSequence(var s, son, pos: posFrom(n, i)))
             if items.length() = 1 then
                 var only := items[0]
                 only.pos := p

@@ -106,8 +106,7 @@ const
 { Every kind but the end of the input and those that are always skipped or hidden. }
 function visibleTokens(g: Grammar, v: TokenVocabulary): KindSet
     var kinds := kindSet()
-    for kind := 0 to v.tokens.length() - 1 do
-        let t := v.tokens[kind]
+    for kind, t in v.tokens.indexed() do
         case t.source of
             InParserRule, Declared: add(var kinds, kind)
             LexerRule:
@@ -328,9 +327,9 @@ export function heads(a: GrammarAnalysis, r: Integer): List[Integer]
 export function operatorTokens(a: GrammarAnalysis, r: Integer): KindSet
     var kinds := kindSet()
     let alternatives := a.rules[r].alternatives
-    for k := 0 to alternatives.length() - 1 do
+    for k, alternative in alternatives.indexed() do
         if isOperator(a, r, k) then
-            for x in elements(alternatives[k]).skip(1) do
+            for x in elements(alternative).skip(1) do
                 include(var kinds, other: a.first[x.id])
                 if not a.canBeEmpty[x.id] then
                     break
@@ -339,8 +338,7 @@ export function operatorTokens(a: GrammarAnalysis, r: Integer): KindSet
 procedure classifyRule(var a: GrammarAnalysis, i: Integer, var d: Diagnostics)
     let r := a.rules[i]
     var hasHead := false
-    for k := 0 to r.alternatives.length() - 1 do
-        let alternative := r.alternatives[k]
+    for k, alternative in r.alternatives.indexed() do
         let items := elements(alternative)
         var last := items.length() - 1
         while last > 0 and isHook(items[last]) do
@@ -371,8 +369,7 @@ procedure classifyRule(var a: GrammarAnalysis, i: Integer, var d: Diagnostics)
         error(var d, r.pos, message: "left-recursive rule '{r.name}' can match empty input")
 
 procedure classify(var a: GrammarAnalysis, var d: Diagnostics)
-    for i := 0 to a.rules.length() - 1 do
-        let r := a.rules[i]
+    for i, r in a.rules.indexed() do
         for alternative in r.alternatives do
             let items := elements(alternative)
             if items.length() > 0 and isSelf(items[0], r.name) then
@@ -421,10 +418,10 @@ function leftCycle(calls: List[List[Integer]], start: Integer): List[Integer]
 
 { Reports left recursion that isn't that of an expression rule. }
 procedure checkLeftRecursion(a: GrammarAnalysis, var d: Diagnostics)
-    let calls := for i := 0 to a.rules.length() - 1 do
+    let calls := for i, rule in a.rules.indexed() do
         var called: List[Integer] := []
         for k in heads(a, i) do
-            addLeftCalls(a, a.rules[i].alternatives[k].body, var called)
+            addLeftCalls(a, rule.alternatives[k].body, var called)
         called
     for i := 0 to a.rules.length() - 1 do
         let cycle := leftCycle(calls, i)
@@ -501,9 +498,9 @@ procedure addSequence(
 )
     if items.length() = 0 then
         addEpsilon(var a, from, target)
-    for i := 0 to items.length() - 1 do
+    for i, item in items.indexed() do
         let next := if i = items.length() - 1 then target else newState(var a)
-        addExpr(var a, items[i], from, next, rule: rule)
+        addExpr(var a, item, from, next, rule: rule)
         from := next
 
 { Adds `e`, which is in rule `rule`, between two states. Calls of rules stay edges, so that
@@ -584,7 +581,7 @@ procedure addExpressionRule(var a: GrammarAnalysis, i: Integer, start, stop: Int
     var entries: List[Integer] := []
     var numbers: List[Integer] := []
     var levels: List[Integer] := []
-    for k := 0 to alternatives.length() - 1 do
+    for k, alternative in alternatives.indexed() do
         if isOperator(a, i, k) then
             let entry := newState(var a)
             let exit := newState(var a)
@@ -593,7 +590,7 @@ procedure addExpressionRule(var a: GrammarAnalysis, i: Integer, start, stop: Int
             numbers.add(k)
             levels.add(level)
             addEpsilon(var a, loop, entry, level: level)
-            let rest := elements(alternatives[k]).skip(1).collect()
+            let rest := elements(alternative).skip(1).collect()
             addSequence(var a, rest, entry, exit, rule: i)
             addEpsilon(var a, exit, loop)
     entries.add(stop)
@@ -617,11 +614,11 @@ function isTokenSetRule(a: GrammarAnalysis, alternatives: List[Alternative]): Bo
     return single and not needsPrediction(a, bodies)
 
 procedure buildNetwork(var a: GrammarAnalysis)
-    for i := 0 to a.rules.length() - 1 do
+    for i, rule in a.rules.indexed() do
         let start := newState(var a)
         let stop := newState(var a)
         a.ranges.add(AtnRule(start: start, stop: stop))
-        let alternatives := a.rules[i].alternatives
+        let alternatives := rule.alternatives
         if a.isExpressionRule[i] then
             addExpressionRule(var a, i, start, stop)
         else if alternatives.length() = 1 then
@@ -830,7 +827,7 @@ function rulesEndingIn(a: GrammarAnalysis, lineEnds: KindSet): KindSet
                     if not endsWithLine(a, alternative.body, lineEnds, rules: ends) then
                         ends[i] := false
                         changed := true
-    return kindSet(for i := 0 to ends.length() - 1 do if ends[i] then i)
+    return kindSet(for i, isEnd in ends.indexed() do if isEnd then i)
 
 { The layout tokens, if the grammar wants the parser to recover by lines. }
 export function lineTokens(a: GrammarAnalysis): Option[LineTokens]

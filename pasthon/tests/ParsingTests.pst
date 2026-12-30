@@ -47,8 +47,8 @@ function warmWork(rules: String, inputs: List[String]): List[Integer]
         predictionWork(cache) - before
 
 function kindNumber(l: Loaded, name: String): Integer
-    for i := 0 to l.a.v.tokens.length() - 1 do
-        if l.a.v.tokens[i].name = name then
+    for i, token in l.a.v.tokens.indexed() do
+        if token.name = name then
             return i
     assert false, "no token {name}"
     return 0

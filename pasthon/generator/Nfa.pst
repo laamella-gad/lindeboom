@@ -95,9 +95,8 @@ function addChars(var b: Builder, state: Integer, ranges: List[CodeRange]): Inte
     let stop := newState(var b)
     for sequence in utf8Sequences(ranges) do
         var current := state
-        for i := 0 to sequence.length() - 1 do
+        for i, bytes in sequence.indexed() do
             let next := if i = sequence.length() - 1 then stop else newState(var b)
-            let bytes := sequence[i]
             addEdge(var b, current, NfaEdge(target: next, low: bytes.low, high: bytes.high))
             current := next
     return stop
@@ -281,9 +280,9 @@ export function lexerNfa(g: Grammar, v: TokenVocabulary): LexerNfa
         var starts: List[Integer] := []
         for bits := 0 to (1 shl predicates.length()) - 1 do
             var failing := kindSet()
-            for i := 0 to predicates.length() - 1 do
+            for i, predicate in predicates.indexed() do
                 if ((bits shr i) and 1) = 1 then
-                    add(var failing, predicates[i])
+                    add(var failing, predicate)
             starts.add(addMode(var b, v, mode, failing))
         b.nfa.modes.add(LexerMode(predicates: predicates, starts: starts, mayEnd: mode.mayEnd))
     return b.nfa

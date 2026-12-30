@@ -212,9 +212,9 @@ procedure dropDeadEnds(var dfa: LexerDfa)
     let count := dfa.accepts.length()
     let none: List[Integer] := []
     var before := for i := 1 to count do none
-    for i := 0 to dfa.next.length() - 1 do
-        if dfa.next[i] >= 0 then
-            before[dfa.next[i]].add(i div dfa.classCount)
+    for i, target in dfa.next.indexed() do
+        if target >= 0 then
+            before[target].add(i div dfa.classCount)
     var isLive := for a in dfa.accepts do a >= 0
     var todo := for s := 0 to count - 1 do if isLive[s] then s
     while todo.length() > 0 do
@@ -343,8 +343,7 @@ procedure splitEnd(var dfa: LexerDfa)
         return
     let last := dfa.classCount - 1
     var next: List[Integer] := []
-    for i := 0 to dfa.next.length() - 1 do
-        let target := dfa.next[i]
+    for i, target in dfa.next.indexed() do
         if i mod dfa.classCount < last then
             next.add(target)
         else

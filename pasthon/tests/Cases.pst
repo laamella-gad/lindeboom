@@ -79,8 +79,8 @@ procedure compareOutput(var r: Runner, c: TestCase, got: String)
 function driver(l: Loaded, runtimeDir: String): String
     let prefix := unitPrefix(l.g)
     let arms := (
-        for i := 0 to l.a.rules.length() - 1
-        do "        \"{l.a.rules[i].name}\": show(parse{l.a.ruleNames[i]}(source))"
+        for rule, name in zip(l.a.rules, b: l.a.ruleNames)
+        do "        \"{rule.name}\": show(parse{name}(source))"
     )
     return """
         program Driver
@@ -150,17 +150,17 @@ procedure runGenerated(var r: Runner, l: Loaded, cases: List[TestCase], pst: Pat
         writeln("line {cases[0].line}: {open(log).value().readAll().value()}")
         return
     var arguments: List[String] := []
-    for i := 0 to cases.length() - 1 do
+    for i, test in cases.indexed() do
         let input := dir.resolve(rest: "input{i}")
-        save(input, cases[i].source)
-        arguments.add(if cases[i].kind = CaseKind.TokensCase then "-" else cases[i].rule)
+        save(input, test.source)
+        arguments.add(if test.kind = CaseKind.TokensCase then "-" else test.rule)
         arguments.add(input.toString())
     let status := run(driverProgram, arguments, output: Some(log)).value()
     let outputs := open(log).value().readAll().value().split(separator: "\u{0}")
     if status <> 0 then
         writeln("line {cases[0].line}: exit status {status}")
-    for i := 0 to cases.length() - 1 do
-        compareOutput(var r, cases[i], if i < outputs.length() then outputs[i] else "nothing\n")
+    for i, test in cases.indexed() do
+        compareOutput(var r, test, if i < outputs.length() then outputs[i] else "nothing\n")
 
 { ----------------------------------------------------------------------- }
 

@@ -117,8 +117,8 @@ procedure readOptions(var c: Converter, n: G4Node, var vocab: String)
 
 function modeNumber(var c: Converter, name: String): Integer
     let shown := if name = "DEFAULT_MODE" then DefaultMode else name
-    for i := 0 to c.modes.length() - 1 do
-        if c.modes[i].name = shown then
+    for i, mode in c.modes.indexed() do
+        if mode.name = shown then
             return i
     c.modes.add(Mode(name: shown, rules: [], changes: []))
     return c.modes.length() - 1

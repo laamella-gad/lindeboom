@@ -225,8 +225,7 @@ procedure addLines[K: Ordinal, L: Ordinal, T: Ordinal](
     else
         parts.add(names.nodes[Integer(n.kind)])
     parts.add("\n")
-    for i := 0 to n.sons.length() - 1 do
-        let x := n.sons[i]
+    for i, x in n.sons.indexed() do
         let isLast := i = n.sons.length() - 1
         parts.add(prefix)
         parts.add(if isLast then "└── " else "├── ")
@@ -262,10 +261,10 @@ function expectedMessage(expected: List[String], found: String): String
     if expected.length() = 0 then
         return "unexpected {found}"
     var parts := ["expected "]
-    for i := 0 to expected.length() - 1 do
+    for i, kind in expected.indexed() do
         if i > 0 then
             parts.add(if i = expected.length() - 1 then " or " else ", ")
-        parts.add(describedKind(expected[i]))
+        parts.add(describedKind(kind))
     parts.add(" but found {found}")
     return parts.join()
 

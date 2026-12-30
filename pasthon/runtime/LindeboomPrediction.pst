@@ -222,8 +222,7 @@ function closureOrder(
     var rulePlaces := for _ in rules do 0
     for r := 0 to rules.length() - 1 do
         ruleOf[rules[r].start] := r
-    for i := 0 to ordered.length() - 1 do
-        let state := ordered[i]
+    for i, state in ordered.indexed() do
         if ruleOf[state] >= 0 and rules[ruleOf[state]].start = state then
             rulePlaces[ruleOf[state]] := i
     for r := 0 to rules.length() - 1 do

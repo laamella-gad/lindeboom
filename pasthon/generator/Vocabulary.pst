@@ -153,8 +153,7 @@ export function vocabulary(g: Grammar): TokenVocabulary
                                 pos: e.pos,
                             )
                             addToken(var v, t)
-    for i := 0 to g.rules.length() - 1 do
-        let r := g.rules[i]
+    for i, r in g.rules.indexed() do
         if r.isLexer and not r.isFragment then
             v.byName[r.name] := v.tokens.length()
             let t := TokenInfo(

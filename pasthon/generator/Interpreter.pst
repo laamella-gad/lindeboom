@@ -31,8 +31,8 @@ export function parserTables(a: GrammarAnalysis): ParserTables
 { The alternative that the current token selects. When it only follows them, what could
   have started one is expected there too. }
 function chosen(a: GrammarAnalysis, var p: P, alternatives: List[Expr]): Option[Integer]
-    for i := 0 to alternatives.length() - 1 do
-        if peek(p) in selectors(a, alternatives[i]) then
+    for i, alternative in alternatives.indexed() do
+        if peek(p) in selectors(a, alternative) then
             let first := firstOfAny(a, alternatives)
             if not (peek(p) in first) then
                 expect(var p, first)

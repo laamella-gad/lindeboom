@@ -82,7 +82,7 @@ procedure splitRange(low, high: Integer, var result: List[List[CodeRange]])
                 return
     let a := encoded(low)
     let b := encoded(high)
-    result.add(for i := 0 to a.length() - 1 do codeRange(a[i], b[i]))
+    result.add(for x, y in zip(a, b: b) do codeRange(x, y))
 
 { Sequences of byte ranges that together match exactly the UTF-8 of the characters in
   `ranges`. }

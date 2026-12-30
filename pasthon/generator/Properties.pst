@@ -30,9 +30,9 @@ function rangesOf(words: List[String]): List[CodeRange]
 function withShortProperty(name: String): String
     let long := ["general_category=", "script=", "block=", "grapheme_cluster_break="]
     let short := ["gc=", "sc=", "blk=", "gcb="]
-    for i := 0 to long.length() - 1 do
-        if name.startsWith(prefix: long[i]) then
-            return "{short[i]}{name.slice(long[i].byteLength(), name.byteLength())}"
+    for longName, shortName in zip(long, b: short) do
+        if name.startsWith(prefix: longName) then
+            return "{shortName}{name.slice(longName.byteLength())}"
     return name
 
 { The characters with property `name`, or None if there is no such property. }

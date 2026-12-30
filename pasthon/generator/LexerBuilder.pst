@@ -54,8 +54,7 @@ function hookNumbers(nfa: LexerNfa, dfa: LexerDfa): List[Integer]
 export function lexerTables(g: Grammar, v: TokenVocabulary, var d: Diagnostics): LexerTables
     let nfa := lexerNfa(g, v)
     let dfa := lexerDfa(nfa)
-    for kind := 0 to v.tokens.length() - 1 do
-        let t := v.tokens[kind]
+    for kind, t in v.tokens.indexed() do
         let isMade := t.source = TokenSource.InParserRule or t.source = TokenSource.LexerRule
         if isMade and not (kind in dfa.matched) then
             let what := if t.source = TokenSource.LexerRule then "lexer rule" else "literal"

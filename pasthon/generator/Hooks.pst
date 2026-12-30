@@ -22,8 +22,8 @@ export function isEmpty(hooks: HookList): Boolean
 
 { The place of the hook called `name`, or -1. }
 export function numberOf(hooks: List[Hook], name: String): Integer
-    for i := 0 to hooks.length() - 1 do
-        if hooks[i].name = name then
+    for i, hook in hooks.indexed() do
+        if hook.name = name then
             return i
     return -1
 

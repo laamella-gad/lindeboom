@@ -212,8 +212,7 @@ export function withBrackets(d: Diagnostics, tree: PasthonNode): Diagnostics
     )
     for b in all do
         var first := -1
-        for i := 0 to d.items.length() - 1 do
-            let x := d.items[i]
+        for i, x in d.items.indexed() do
             if b.replaces is Some(at) then
                 if x.pos = at and x.message.startsWith(prefix: "E0004") then
                     first := i
